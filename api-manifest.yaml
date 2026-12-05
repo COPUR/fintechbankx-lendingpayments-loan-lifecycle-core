@@ -23,6 +23,18 @@ apis:
     specPath: api/asyncapi/wallet-ledger-v1.yaml
     exposure: internal
     aspCatalogSlug: lend-wallet-ledger-events
+  - id: lend-mandate-mcp
+    kind: openapi
+    version: 1.0.0
+    specPath: api/openapi/lend-mandate-mcp-v1.yaml
+    exposure: internal
+    aspCatalogSlug: lend-mandate-mcp
+  - id: lend-mandate-mcp-events
+    kind: asyncapi
+    version: 1.0.0
+    specPath: api/asyncapi/lend-mandate-mcp-v1.yaml
+    exposure: internal
+    aspCatalogSlug: lend-mandate-mcp-events
   - id: cashback-card-qr
     kind: openapi
     version: 1.0.0
