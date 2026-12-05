@@ -23,3 +23,15 @@ apis:
     specPath: api/asyncapi/wallet-ledger-v1.yaml
     exposure: internal
     aspCatalogSlug: lend-wallet-ledger-events
+  - id: credit-compliance-underwriting
+    kind: openapi
+    version: 1.0.0
+    specPath: api/openapi/credit-compliance-underwriting-v1.yaml
+    exposure: internal
+    aspCatalogSlug: lend-credit-compliance-underwriting
+  - id: credit-compliance-underwriting-events
+    kind: asyncapi
+    version: 1.0.0
+    specPath: api/asyncapi/credit-compliance-underwriting-v1.yaml
+    exposure: internal
+    aspCatalogSlug: lend-credit-compliance-underwriting-events

@@ -17,6 +17,8 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) (`svc-ln-loan-
 | `loan-context` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/loan-context.yaml`](api/openapi/loan-context.yaml) | `lend-loan-context` (ASP sync pending `PLT-76`) |
 | `wallet-ledger` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/wallet-ledger-v1.yaml`](api/openapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger` (ASP sync pending `PLT-76`) |
 | `wallet-ledger-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/wallet-ledger-v1.yaml`](api/asyncapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger-events` (ASP sync pending `PLT-76`) |
+| `credit-compliance-underwriting` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/credit-compliance-underwriting-v1.yaml`](api/openapi/credit-compliance-underwriting-v1.yaml) | `lend-credit-compliance-underwriting` (ASP sync pending `PLT-76`) |
+| `credit-compliance-underwriting-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/credit-compliance-underwriting-v1.yaml`](api/asyncapi/credit-compliance-underwriting-v1.yaml) | `lend-credit-compliance-underwriting-events` (ASP sync pending `PLT-76`) |
 
 ## 3. ASP registration (Api-Souq-Plus)
 
@@ -31,37 +33,38 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) (`svc-ln-loan-
 
 ```mermaid
 flowchart LR
-    Client["Checkout / Agent Channel (DPoP + FAPI + Mandate)"] -->|"REST + Idempotency-Key + traceparent"| API["WalletController (loan-infrastructure)"]
-    API -->|"Validates & Orchestrates"| App["WalletLedgerService (loan-application)"]
+    Client["Checkout / Origination / Agent Channel (DPoP + FAPI + Mandate)"] -->|"REST + Idempotency-Key + traceparent"| API["WalletController & CreditComplianceController (loan-infrastructure)"]
+    API -->|"Wallet Commands"| App["WalletLedgerService (loan-application)"]
+    API -->|"LN-18 Tax/APR & LN-20 Underwriting"| CompApp["TurkishCreditComplianceService & CashFlowUnderwritingService (loan-application)"]
     App -->|"Enforces Invariants"| Dom["WalletAccount Aggregate (loan-domain)"]
-    App -->|"Mandate Caps & Revocation"| Mandate["WalletMandatePort"]
-    App -->|"24h Replay / Conflict Guard"| Idem["WalletIdempotencyPort"]
-    App -->|"Persist Aggregate"| Repo["WalletRepository"]
-    App -->|"Transactional CloudEvents Outbox"| Outbox["KafkaWalletOutboxAdapter"]
-    Outbox -->|"ce_id, ce_type, traceparent, mandateid"| Kafka["Kafka Topics: evt.acc.account.v1 / evt.wallet.*"]
+    CompApp -->|"BSMV/KKDF/APR & Cash-Flow Score"| CompDom["TurkishCreditComplianceCalculator & CashFlowUnderwritingEngine (loan-domain)"]
+    CompApp -->|"Reads In-Family History Only"| WalletLoanRepos["WalletRepository & LoanRepository"]
+    App -->|"Transactional CloudEvents Outbox"| Outbox["KafkaWalletOutboxAdapter & KafkaComplianceOutboxAdapter"]
+    CompApp -->|"Broker-ACK Outbox"| Outbox
+    Outbox -->|"ce_id, ce_type, traceparent, mandateid"| Kafka["Kafka Topics: evt.acc.* / evt.wallet.* / evt.ln.pre-contract-disclosed.v1 / evt.rsk.*"]
 ```
 
 ### 4.1 Business (owner: business-architect)
 
-- **Current state:** Supports `LN-01..04` e-money wallet capabilities: KYC-verified (`VERIFIED`) wallet opening, top-up exclusively over in-family `CARD` and `BANK_TRANSFER` rails, deterministic split-tender checkout funding (`wallet -> card fallback -> shopping credit`) with atomic fail-fast on insufficient combined funding, and instant refund crediting back to wallet balance, alongside core loan lifecycle capabilities.
-- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, instant shopping credit, e-money wallet ledger, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1`).
-- **Gaps:** External Open Finance payment initiation rails remain intentionally decoupled outside this bounded context; persistent RDBMS outbox relay & scheduled mandate expiry reconciliation remain open for subsequent hardening cards.
+- **Current state:** Supports `LN-01..04` e-money wallet capabilities (KYC-verified opening, in-family `CARD`/`BANK_TRANSFER` top-up, deterministic split-tender checkout, instant refunds) **plus** `LN-18` (Turkish consumer-credit `BSMV`, `KKDF`, effective `APR` disclosure, and 14-day withdrawal pre-contract form) and `LN-20` (thin-file cash-flow underwriting using strictly in-family `WalletAccount` + `LoanInstallment` repayment history under explicit consent).
+- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, Turkish statutory credit compliance, instant shopping credit, e-money wallet ledger, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1..LN-J2`).
+- **Gaps:** External Open Finance payment initiation rails remain intentionally decoupled outside this bounded context; persistent RDBMS outbox relay, Flyway DDL for disclosure/assessment tables, and legal/tax sign-off of default `BSMV`/`KKDF` rates per product sub-code remain open for subsequent hardening waves.
 
 ### 4.2 Data (owner: data-architect)
 
-- **Current state:** Owns `WalletAccount` aggregate, immutable `WalletLedgerEntry` append-only records (`CREDIT_TOP_UP`, `DEBIT_CHECKOUT`, `CREDIT_REFUND`), `SplitTenderAllocation`, and loan domain entities using integer minor-unit `long` amounts + ISO 4217 currency. Zero PII in logs or outbox headers (`customerRef` pseudonymous reference only; KVKK/GDPR data minimization). Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.topped-up.v1`, `evt.wallet.debited.v1`, `evt.wallet.refunded.v1`, `wallet.credit.failed.v1`).
-- **Target vision:** PostgreSQL-backed double-entry ledger tables + transactional outbox table with schema-registry-backed Avro/JSON Schema evolution and KVKK retention/erasure automation.
-- **Gaps:** Flyway PostgreSQL DDL migration for wallet ledger & outbox tables and Debezium/poller relay implementation tracked for persistence follow-up wave.
+- **Current state:** Owns `WalletAccount`, immutable `WalletLedgerEntry`, `SplitTenderAllocation`, `PreContractDisclosure` (exact `BigInteger` minor-unit installment tax schedule), and `CashFlowUnderwritingAssessment` entities in integer minor-unit `long` amounts + ISO 4217 currency (`TRY`). Zero PII in logs or outbox headers (`customerRef` pseudonymous reference only; KVKK/GDPR data minimization). Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.*`, `evt.ln.pre-contract-disclosed.v1`, `evt.rsk.risk.v1`, `evt.rsk.underwriting-denied.v1`).
+- **Target vision:** PostgreSQL-backed double-entry ledger, compliance disclosure, and underwriting audit tables + transactional outbox table with schema-registry-backed JSON Schema evolution and KVKK retention/erasure automation.
+- **Gaps:** Flyway PostgreSQL DDL migration for wallet/compliance/underwriting tables and Debezium/poller relay implementation tracked for persistence follow-up wave.
 
 ### 4.3 Application (owner: application-architect)
 
-- **Current state:** Strict Hexagonal / Clean Architecture across `shared-kernel`, `loan-domain`, `loan-application`, and `loan-infrastructure` enforced by ArchUnit tests (`LoanDomainArchitectureTest`, `LoanApplicationArchitectureTest`) and boundary tests (`WalletContractsAndBoundaryTest`). API-first REST (`WalletController` returning typed records and RFC 9457 `application/problem+json` via `WalletProblemAdvice`), mandatory `Idempotency-Key` (`^[a-zA-Z0-9_-]{16,64}$`), W3C `traceparent`, `X-FAPI-Interaction-ID`, and optional `X-Agent-Mandate-ID` spend-cap/revocation checks.
+- **Current state:** Strict Hexagonal / Clean Architecture across `shared-kernel`, `loan-domain`, `loan-application`, and `loan-infrastructure` enforced by ArchUnit tests and boundary tests (`WalletContractsAndBoundaryTest`, `CreditComplianceContractsAndBoundaryTest`). API-first REST returning typed DTOs and RFC 9457 `application/problem+json`, mandatory 24h `Idempotency-Key` SHA-256 replay/conflict guard (`409`), non-zero W3C `traceparent`, `X-FAPI-Interaction-ID`, fail-closed RS256 JWT + RFC 9449 DPoP (`CWE-347` safe), `@Transactional(noRollbackFor = ...)` persistence on consent/mandate denials, and synchronous broker-ACK wait on Kafka outbox dispatch.
 - **Target vision:** Full OpenAPI 3.1 + AsyncAPI 3.0 contract-driven generation/linting, >85% unit/slice/contract coverage across all modules, and consumer-driven contract verification across `LEND` consumers.
-- **Gaps:** Production Kafka/PostgreSQL Spring profile wiring and end-to-end Testcontainers wallet IT slice planned in next implementation wave.
+- **Gaps:** Production PostgreSQL JPA persistence and Testcontainers end-to-end integration tests planned in next persistence wave.
 
 ### 4.4 Technology (owner: technology-architect; cicd-devsecops for the pipeline)
 
-- **Current state:** Java 23 toolchain, Gradle 9.x multi-module build, Spring Boot `3.3.6`, MapStruct `1.6.3`, ArchUnit `1.4.1`, JaCoCo `0.8.14` enforcing `>= 85%` line coverage across `loan-domain`, `loan-application`, and `loan-infrastructure`. CI enforces Redocly OpenAPI 3.1 lint, `oasdiff` breaking-change checks, FAPI/DPoP contract guard, controller typed-DTO checks, local-path/secret hygiene scans, `gitleaks`, and `cvedetector-scan`. Zero hardcoded secrets (environment/vault-driven config only).
+- **Current state:** Java 23 toolchain, Gradle 9.x multi-module build, Spring Boot `3.3.6`, MapStruct `1.6.3`, ArchUnit `1.4.1`, JaCoCo `0.8.14` enforcing `>= 85%` line coverage across `loan-domain`, `loan-application`, and `loan-infrastructure`. CI enforces Redocly OpenAPI 3.1 lint, `oasdiff` breaking-change checks, FAPI/DPoP contract guard, controller typed-DTO checks, local-path/secret hygiene scans, `gitleaks`, and `cvedetector-scan`. Zero hardcoded secrets or keys (environment/vault-driven config only via `CREDIT_JWT_PUBLIC_KEY_PEM`).
 - **Target vision:** Cell-isolated Kubernetes deployment with mTLS/SPIFFE workload identity, OTel trace/metrics export (`p95 < 300ms`), signed container images, and automated DevSecOps promotion gates.
 - **Gaps:** Helm/ArgoCD manifests and live Kafka cluster integration tests are staged outside this core service repo.
 
@@ -72,11 +75,16 @@ flowchart LR
   - `LN-01`: Wallet opening requires `kycLevel == VERIFIED`; initial balance is `0` minor units in a single wallet currency.
   - `LN-02`: Top-up accepts strictly in-family `CARD` or `BANK_TRANSFER` rails, enforces matching currency and positive minor-unit amounts, and appends immutable `CREDIT_TOP_UP` ledger entries.
   - `LN-03`: Checkout split tender debits available wallet balance first, allocates remaining amount to `cardFallback` then `shoppingCredit`, and fails atomically (`422`) when combined caps fall short.
-  - `LN-04`: Instant refund credits `ACTIVE` wallets only, appends `CREDIT_REFUND`, and emits `evt.wallet.refunded.v1`.
-  - Cross-cutting: Mandatory `Idempotency-Key` replay/conflict (`409`), `X-Agent-Mandate-ID` spend cap & revocation (`403`), W3C `traceparent` + CloudEvents headers (`ce_id`, `ce_type`, `traceparent`, `mandateid`).
-- **KPIs:** Ledger command `p95 < 300ms`, idempotency conflict integrity `100%`, unit/contract line coverage `>= 85%`, zero cross-context leakage.
-- **Regulatory notes:** Built for KVKK/GDPR data minimization (no PII in events/logs), FAPI 2.0 interaction traceability (`X-FAPI-Interaction-ID` + `DPoP`), and RFC 9457 structured error payloads; formal regulatory sign-off remains subject to compliance gate.
-- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`).
+  - `LN-04`: Instant refund/cancel back to wallet (`CREDIT_REFUND`, `evt.wallet.refunded.v1`).
+  - `LN-18`: Turkish consumer-credit compliance computes statutory **BSMV** (`bsmvBps`, configurable statutory default `1500` bps on consumer/shopping interest & fees per Law No. 6802 Art. 33 / Presidential Decision 7345) and **KKDF** (`kkdfBps`, configurable statutory default `1500` bps on consumer/shopping interest per Decree 2010/974), `0` bps for `HOUSING_EXEMPT`, exact kuruş-level `BigInteger` amortization, effective annual percentage rate (**APR** / *Yıllık Maliyet Oranı*), and 14-day statutory withdrawal notice (*Law No. 6502 Art. 24*). Emits `evt.ln.pre-contract-disclosed.v1`.
+  - `LN-20`: Cash-flow underwriting computes deterministic `0..1000` creditworthiness score and `APPROVED` / `MANUAL_REVIEW` / `DECLINED` decisioning **strictly from in-family `WalletRepository` (`CREDIT_TOP_UP`, `DEBIT_CHECKOUT`, `CREDIT_REFUND`) and `LoanRepository` (`LoanInstallment`) history** (`t65u`: zero cross-family calls). Fails closed (`403`) on missing wallet-history consent or violated mandate while persisting an audit denial record and `evt.rsk.underwriting-denied.v1`.
+  - Cross-cutting: Mandatory 24h `Idempotency-Key` SHA-256 replay/conflict (`409`), `X-Agent-Mandate-ID` spend cap & revocation (`403`), non-zero W3C `traceparent` + CloudEvents headers (`ce_id`, `ce_type`, `traceparent`, `mandateid`).
+- **KPIs:** Ledger & underwriting command `p95 < 300ms`, idempotency conflict integrity `100%`, unit/contract line coverage `>= 85%`, zero cross-context leakage.
+- **Regulatory notes & counsel/tax verification items:** Default `BSMV`/`KKDF` parameters are externalized in `TurkishCreditTaxPolicy` and surfaced in every `PreContractDisclosureResponse` (`counselVerificationItems`) alongside explicit counsel verification points before commercial product launch:
+  1. Confirm product-level `BSMV` (`Law No. 6802 Art. 33`) & `KKDF` (`Decree 2010/974`) rates for merchant BNPL / shopping credit vs cash consumer loans.
+  2. Confirm `KKDF` exemption on one-time origination/allocation fees under current GIB circulars (`kkdfAppliesToOriginationFee`).
+  3. Confirm early-payoff partial `BSMV`/`KKDF` refund rounding policy under Law No. 6502 Art. 27.
+- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`), `ELMS-34` (`LN-18`, `LN-20`).
 - **Business-depth rating:** `3 / 5` (preliminary self-assessment) — awaiting `business-architect` & BDAT layer owner review on `2026-12-05`.
 
 ## Reference & Cell-Based Architecture
