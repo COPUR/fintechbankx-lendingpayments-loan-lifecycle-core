@@ -311,7 +311,7 @@ class LendMcpControllerAndSecurityTest {
         // Loan offer quote & underwriting check & direct ledger transfer tools via REST
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-loan-quote-00001")
+                        .header("Idempotency-Key", "idem-test-00000101")
                         .header("X-Agent-Mandate-ID", mandateId)
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
@@ -328,7 +328,7 @@ class LendMcpControllerAndSecurityTest {
 
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-underwrite-00001")
+                        .header("Idempotency-Key", "idem-test-00000102")
                         .header("X-Agent-Mandate-ID", mandateId)
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
@@ -344,7 +344,7 @@ class LendMcpControllerAndSecurityTest {
 
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-wallet-xfer-0001")
+                        .header("Idempotency-Key", "idem-test-00000103")
                         .header("X-Agent-Mandate-ID", mandateId)
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
@@ -419,7 +419,7 @@ class LendMcpControllerAndSecurityTest {
                 "amountMinorUnits", "999999",
                 "currency", "TRY",
                 "dryRun", false));
-        String denyIdemKey = "idem-deny-persist-0001";
+        String denyIdemKey = "idem-test-00000104";
         long rollbacksBefore = transactionManager.getRollbackCount();
         int eventsBefore = outboxAdapter.snapshot().size();
         mockMvc.perform(post(execPath)
@@ -462,7 +462,7 @@ class LendMcpControllerAndSecurityTest {
 
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-after-revoke-0001")
+                        .header("Idempotency-Key", "idem-test-00000105")
                         .header("X-Agent-Mandate-ID", mandateId)
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
@@ -827,7 +827,7 @@ class LendMcpControllerAndSecurityTest {
 
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-missing-wallet-01")
+                        .header("Idempotency-Key", "idem-test-00000106")
                         .header("X-Agent-Mandate-ID", "mandate-own-01")
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
@@ -843,7 +843,7 @@ class LendMcpControllerAndSecurityTest {
 
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-victim-wallet-01")
+                        .header("Idempotency-Key", "idem-test-00000107")
                         .header("X-Agent-Mandate-ID", "mandate-own-01")
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
@@ -940,7 +940,7 @@ class LendMcpControllerAndSecurityTest {
 
         mockMvc.perform(post(execPath)
                         .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
-                        .header("Idempotency-Key", "idem-low-exec-422-01")
+                        .header("Idempotency-Key", "idem-test-00000108")
                         .header("X-Agent-Mandate-ID", "mandate-low-credit-1")
                         .header("Authorization", "DPoP " + agentToken)
                         .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
