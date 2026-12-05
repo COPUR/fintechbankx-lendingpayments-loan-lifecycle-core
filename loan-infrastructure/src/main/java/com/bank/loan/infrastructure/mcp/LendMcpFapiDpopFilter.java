@@ -82,6 +82,8 @@ public class LendMcpFapiDpopFilter extends OncePerRequestFilter {
                     HttpStatus.UNAUTHORIZED,
                     "UNAUTHORIZED",
                     ex.getMessage());
+        } finally {
+            SecurityContextHolder.clearContext();
         }
     }
 

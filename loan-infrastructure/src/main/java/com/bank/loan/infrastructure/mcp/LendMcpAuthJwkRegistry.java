@@ -8,6 +8,7 @@ import java.security.interfaces.RSAPublicKey;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -21,6 +22,18 @@ public class LendMcpAuthJwkRegistry {
     public LendMcpAuthJwkRegistry(
             ObjectProvider<RSAPublicKey> rsaPublicKeyProvider,
             ObjectProvider<ECPublicKey> ecPublicKeyProvider) {
+        this(rsaPublicKeyProvider, ecPublicKeyProvider, List.of());
+    }
+
+    @Autowired
+    public LendMcpAuthJwkRegistry(
+            ObjectProvider<RSAPublicKey> rsaPublicKeyProvider,
+            ObjectProvider<ECPublicKey> ecPublicKeyProvider,
+            List<JWK> configuredJwks) {
+        if (configuredJwks != null && !configuredJwks.isEmpty()) {
+            configuredJwks.forEach(this::registerPublicKey);
+            return;
+        }
         RSAPublicKey rsa = rsaPublicKeyProvider.getIfAvailable();
         if (rsa != null) {
             trustedKeys.add(new RSAKey.Builder(rsa).build());
@@ -44,14 +57,8 @@ public class LendMcpAuthJwkRegistry {
 
     public List<JWK> findCandidates(String kid) {
         if (kid != null && !kid.isBlank()) {
-            List<JWK> exact = trustedKeys.stream()
-                    .filter(k -> kid.equals(k.getKeyID()))
-                    .toList();
-            if (!exact.isEmpty()) {
-                return exact;
-            }
             return trustedKeys.stream()
-                    .filter(k -> k.getKeyID() == null)
+                    .filter(k -> kid.equals(k.getKeyID()))
                     .toList();
         }
         return List.copyOf(trustedKeys);

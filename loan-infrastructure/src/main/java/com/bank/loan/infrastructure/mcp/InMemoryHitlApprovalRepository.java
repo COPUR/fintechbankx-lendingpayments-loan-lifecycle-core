@@ -6,6 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import java.util.function.UnaryOperator;
 import org.springframework.stereotype.Repository;
 
 /**
@@ -25,5 +26,12 @@ public class InMemoryHitlApprovalRepository implements HitlApprovalRepository {
     @Override
     public Optional<HitlApprovalRequest> findById(UUID approvalId) {
         return Optional.ofNullable(store.get(approvalId));
+    }
+
+    @Override
+    public Optional<HitlApprovalRequest> updateAtomically(
+            UUID approvalId,
+            UnaryOperator<HitlApprovalRequest> updater) {
+        return Optional.ofNullable(store.computeIfPresent(approvalId, (ignored, current) -> updater.apply(current)));
     }
 }

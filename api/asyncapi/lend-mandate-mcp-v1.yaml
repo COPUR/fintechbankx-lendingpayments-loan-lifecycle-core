@@ -143,9 +143,9 @@ components:
         agentId: { type: string, minLength: 3 }
         customerRef: { type: string, minLength: 3 }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
-        perTxCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
-        dailyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
-        monthlyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        perTxCapMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
+        dailyCapMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
+        monthlyCapMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
         expiresAt: { type: string, format: date-time }
     LendMandateRevokedPayload:
       type: object
@@ -164,7 +164,7 @@ components:
         mandateId: { type: string, minLength: 3 }
         operation: { type: string, minLength: 3 }
         counterpartyId: { type: string, minLength: 2 }
-        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        amountMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         expiresAt: { type: string, format: date-time }
     LendMcpHitlDecidedPayload:
@@ -174,7 +174,7 @@ components:
       properties:
         approvalId: { type: string, minLength: 36 }
         mandateId: { type: string, minLength: 3 }
-        status: { type: string, enum: [APPROVED, REJECTED, EXPIRED] }
+        status: { type: string, enum: [APPROVED, REJECTED, EXPIRED, CONSUMED] }
         decidedBy: { type: string, minLength: 2 }
         decidedAt: { type: string, format: date-time }
     LendMcpToolExecutedPayload:
@@ -187,7 +187,7 @@ components:
         toolName: { type: string, minLength: 3 }
         operation: { type: string, minLength: 3 }
         counterpartyId: { type: string, minLength: 2 }
-        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        amountMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         dryRun: { type: boolean }
     LendMcpToolDeniedPayload:
@@ -200,6 +200,6 @@ components:
         toolName: { type: string, minLength: 3 }
         operation: { type: string, minLength: 3 }
         counterpartyId: { type: string, minLength: 2 }
-        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        amountMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         denialCode: { type: string, minLength: 3 }

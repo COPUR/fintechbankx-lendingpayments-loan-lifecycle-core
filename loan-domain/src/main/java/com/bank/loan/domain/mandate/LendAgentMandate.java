@@ -94,12 +94,12 @@ public final class LendAgentMandate {
         Objects.requireNonNull(hitlApprovalThresholdMinorUnits, "hitlApprovalThresholdMinorUnits must not be null");
         Objects.requireNonNull(expiresAt, "expiresAt must not be null");
         Objects.requireNonNull(now, "now must not be null");
-        if (perTxCapMinorUnits.signum() < 0
+        if (perTxCapMinorUnits.signum() <= 0
                 || dailyCapMinorUnits.compareTo(perTxCapMinorUnits) < 0
                 || monthlyCapMinorUnits.compareTo(dailyCapMinorUnits) < 0
                 || hitlApprovalThresholdMinorUnits.signum() < 0) {
             throw new IllegalArgumentException(
-                    "Invalid cap hierarchy: 0 <= perTxCap <= dailyCap <= monthlyCap and hitlThreshold >= 0");
+                    "Invalid cap hierarchy: 0 < perTxCap <= dailyCap <= monthlyCap and hitlThreshold >= 0");
         }
         if (hitlTimeoutSeconds < 10L || hitlTimeoutSeconds > 86400L) {
             throw new IllegalArgumentException("hitlTimeoutSeconds must be between 10 and 86400");
@@ -129,7 +129,7 @@ public final class LendAgentMandate {
                 now);
     }
 
-    public void checkExecutionAllowed(
+    public synchronized void checkExecutionAllowed(
             LendToolOperation operation,
             String counterpartyId,
             BigInteger amountMinorUnits,
@@ -161,8 +161,8 @@ public final class LendAgentMandate {
                     "MANDATE_COUNTERPARTY_DENIED",
                     "Counterparty is not on mandate allow-list");
         }
-        if (amountMinorUnits == null || amountMinorUnits.signum() < 0) {
-            throw new IllegalArgumentException("amountMinorUnits must be non-negative");
+        if (amountMinorUnits == null || amountMinorUnits.signum() <= 0) {
+            throw new IllegalArgumentException("amountMinorUnits must be > 0");
         }
         if (amountMinorUnits.compareTo(perTxCapMinorUnits) > 0) {
             throw new MandatePolicyViolationException(
@@ -272,27 +272,27 @@ public final class LendAgentMandate {
         return expiresAt;
     }
 
-    public boolean isRevoked() {
+    public synchronized boolean isRevoked() {
         return revoked;
     }
 
-    public Instant getRevokedAt() {
+    public synchronized Instant getRevokedAt() {
         return revokedAt;
     }
 
-    public String getRevocationReason() {
+    public synchronized String getRevocationReason() {
         return revocationReason;
     }
 
-    public BigInteger getDailySpentMinorUnits() {
+    public synchronized BigInteger getDailySpentMinorUnits() {
         return dailySpentMinorUnits;
     }
 
-    public BigInteger getMonthlySpentMinorUnits() {
+    public synchronized BigInteger getMonthlySpentMinorUnits() {
         return monthlySpentMinorUnits;
     }
 
-    public long getVersion() {
+    public synchronized long getVersion() {
         return version;
     }
 }

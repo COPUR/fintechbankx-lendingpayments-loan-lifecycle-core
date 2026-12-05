@@ -4,6 +4,7 @@ import com.bank.loan.domain.mandate.HitlApprovalRequest;
 import com.bank.loan.domain.mandate.HitlStatus;
 import com.bank.loan.domain.mandate.LendAgentMandate;
 import com.bank.loan.domain.mandate.LendToolOperation;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -12,7 +13,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -24,14 +27,59 @@ public final class LendMcpCommandsAndViews {
     private LendMcpCommandsAndViews() {
     }
 
+    public record CallerPrincipal(String subject, Set<String> roles) {
+
+        public CallerPrincipal {
+            if (subject == null || subject.isBlank()) {
+                throw new IllegalArgumentException("Caller subject must not be blank");
+            }
+            if (roles == null || roles.isEmpty()) {
+                throw new IllegalArgumentException("Caller roles must not be empty");
+            }
+            subject = subject.trim();
+            Set<String> normalized = new LinkedHashSet<>();
+            for (String role : roles) {
+                if (role != null && !role.isBlank()) {
+                    String upper = role.trim().toUpperCase(Locale.ROOT);
+                    if (upper.startsWith("ROLE_")) {
+                        upper = upper.substring(5);
+                    }
+                    if (!upper.isBlank()) {
+                        normalized.add(upper);
+                    }
+                }
+            }
+            if (normalized.isEmpty()) {
+                throw new IllegalArgumentException("Caller roles must not be empty");
+            }
+            roles = Set.copyOf(normalized);
+        }
+
+        public boolean isPrivilegedOperator() {
+            return roles.contains("BANKER") || roles.contains("ADMIN");
+        }
+
+        public boolean hasRole(String role) {
+            if (role == null || role.isBlank()) {
+                return false;
+            }
+            String upper = role.trim().toUpperCase(Locale.ROOT);
+            if (upper.startsWith("ROLE_")) {
+                upper = upper.substring(5);
+            }
+            return roles.contains(upper);
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = false)
     public record IssueLendMandateRequest(
             @NotBlank @Size(min = 3, max = 64) String mandateId,
             @NotBlank @Size(min = 3, max = 64) String agentId,
             @NotBlank @Size(min = 3, max = 64) String customerRef,
             @NotBlank @Pattern(regexp = "^[A-Z]{3}$") String currency,
-            @NotBlank @Pattern(regexp = "^[0-9]+$") String perTxCapMinorUnits,
-            @NotBlank @Pattern(regexp = "^[0-9]+$") String dailyCapMinorUnits,
-            @NotBlank @Pattern(regexp = "^[0-9]+$") String monthlyCapMinorUnits,
+            @NotBlank @Pattern(regexp = "^[1-9][0-9]*$") String perTxCapMinorUnits,
+            @NotBlank @Pattern(regexp = "^[1-9][0-9]*$") String dailyCapMinorUnits,
+            @NotBlank @Pattern(regexp = "^[1-9][0-9]*$") String monthlyCapMinorUnits,
             @NotBlank @Pattern(regexp = "^[0-9]+$") String hitlApprovalThresholdMinorUnits,
             @Min(10) @Max(86400) long hitlTimeoutSeconds,
             @NotEmpty Set<String> allowedCounterparties,
@@ -39,6 +87,7 @@ public final class LendMcpCommandsAndViews {
             @NotNull Instant expiresAt) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = false)
     public record RevokeLendMandateRequest(
             @NotBlank @Size(min = 3, max = 256) String reason) {
     }
@@ -86,11 +135,12 @@ public final class LendMcpCommandsAndViews {
         }
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = false)
     public record ExecuteMcpToolRequest(
             @NotBlank String toolName,
             String walletId,
             @NotBlank @Size(min = 2, max = 128) String counterpartyId,
-            @NotBlank @Pattern(regexp = "^[0-9]+$") String amountMinorUnits,
+            @NotBlank @Pattern(regexp = "^[1-9][0-9]*$") String amountMinorUnits,
             @NotBlank @Pattern(regexp = "^[A-Z]{3}$") String currency,
             String referenceId,
             @Min(1) @Max(60) Integer termMonths,
@@ -129,6 +179,7 @@ public final class LendMcpCommandsAndViews {
             boolean alwaysRequiresHitl) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = false)
     public record McpJsonRpcRequest(
             @NotBlank @Pattern(regexp = "^2\\.0$") String jsonrpc,
             @NotBlank String id,
@@ -143,6 +194,7 @@ public final class LendMcpCommandsAndViews {
             McpToolExecutionResponse execution) {
     }
 
+    @JsonIgnoreProperties(ignoreUnknown = false)
     public record DecideHitlApprovalRequest(
             boolean approved,
             @Size(max = 256) String comment) {

@@ -7,11 +7,15 @@ import jakarta.validation.Valid;
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.Authentication;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -37,12 +41,13 @@ public class LendMcpController {
     @PostMapping("/mandates")
     @PreAuthorize("hasAnyRole('CUSTOMER', 'BANKER', 'ADMIN')")
     public ResponseEntity<LendMcpCommandsAndViews.LendMandateResponse> issueMandate(
+            Authentication authentication,
             @RequestHeader("X-FAPI-Interaction-ID") String interactionId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "traceparent", required = false) String traceparent,
             @Valid @RequestBody LendMcpCommandsAndViews.IssueLendMandateRequest request) {
         LendMandateAndMcpService.IssueResult result =
-                service.issueMandate(request, idempotencyKey, traceparent);
+                service.issueMandate(callerFrom(authentication), request, idempotencyKey, traceparent);
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status)
                 .location(URI.create("/api/v1/lend/mcp/mandates/" + result.response().mandateId()))
@@ -53,16 +58,18 @@ public class LendMcpController {
     @GetMapping("/mandates/{mandateId}")
     @PreAuthorize("hasAnyRole('CUSTOMER', 'BANKER', 'ADMIN', 'AGENT')")
     public ResponseEntity<LendMcpCommandsAndViews.LendMandateResponse> getMandate(
+            Authentication authentication,
             @RequestHeader("X-FAPI-Interaction-ID") String interactionId,
             @PathVariable("mandateId") String mandateId) {
         return ResponseEntity.ok()
                 .header(LendMcpFapiDpopFilter.INTERACTION_ID_HEADER, interactionId)
-                .body(service.getMandate(mandateId));
+                .body(service.getMandate(callerFrom(authentication), mandateId));
     }
 
     @PostMapping("/mandates/{mandateId}/revoke")
     @PreAuthorize("hasAnyRole('CUSTOMER', 'BANKER', 'ADMIN')")
     public ResponseEntity<LendMcpCommandsAndViews.LendMandateResponse> revokeMandate(
+            Authentication authentication,
             @RequestHeader("X-FAPI-Interaction-ID") String interactionId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "traceparent", required = false) String traceparent,
@@ -70,7 +77,12 @@ public class LendMcpController {
             @Valid @RequestBody LendMcpCommandsAndViews.RevokeLendMandateRequest request) {
         return ResponseEntity.ok()
                 .header(LendMcpFapiDpopFilter.INTERACTION_ID_HEADER, interactionId)
-                .body(service.revokeMandate(mandateId, request, idempotencyKey, traceparent));
+                .body(service.revokeMandate(
+                        callerFrom(authentication),
+                        mandateId,
+                        request,
+                        idempotencyKey,
+                        traceparent));
     }
 
     @GetMapping("/tools")
@@ -85,6 +97,7 @@ public class LendMcpController {
     @PostMapping("/tools/execute")
     @PreAuthorize("hasAnyRole('AGENT', 'CUSTOMER', 'BANKER', 'ADMIN')")
     public ResponseEntity<LendMcpCommandsAndViews.McpToolExecutionResponse> executeTool(
+            Authentication authentication,
             @RequestHeader("X-FAPI-Interaction-ID") String interactionId,
             @RequestHeader("Idempotency-Key") String idempotencyKey,
             @RequestHeader(value = "X-Agent-Mandate-ID", required = false) String mandateId,
@@ -92,12 +105,18 @@ public class LendMcpController {
             @Valid @RequestBody LendMcpCommandsAndViews.ExecuteMcpToolRequest request) {
         return ResponseEntity.ok()
                 .header(LendMcpFapiDpopFilter.INTERACTION_ID_HEADER, interactionId)
-                .body(service.executeTool(mandateId, request, idempotencyKey, traceparent));
+                .body(service.executeTool(
+                        callerFrom(authentication),
+                        mandateId,
+                        request,
+                        idempotencyKey,
+                        traceparent));
     }
 
     @PostMapping("/rpc")
     @PreAuthorize("hasAnyRole('AGENT', 'CUSTOMER', 'BANKER', 'ADMIN')")
     public ResponseEntity<LendMcpCommandsAndViews.McpJsonRpcResponse> handleJsonRpc(
+            Authentication authentication,
             @RequestHeader("X-FAPI-Interaction-ID") String interactionId,
             @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestHeader(value = "X-Agent-Mandate-ID", required = false) String mandateId,
@@ -105,17 +124,23 @@ public class LendMcpController {
             @Valid @RequestBody LendMcpCommandsAndViews.McpJsonRpcRequest rpcRequest) {
         return ResponseEntity.ok()
                 .header(LendMcpFapiDpopFilter.INTERACTION_ID_HEADER, interactionId)
-                .body(service.handleJsonRpc(mandateId, rpcRequest, idempotencyKey, traceparent));
+                .body(service.handleJsonRpc(
+                        callerFrom(authentication),
+                        mandateId,
+                        rpcRequest,
+                        idempotencyKey,
+                        traceparent));
     }
 
     @GetMapping("/hitl-approvals/{approvalId}")
     @PreAuthorize("hasAnyRole('CUSTOMER', 'BANKER', 'ADMIN', 'AGENT')")
     public ResponseEntity<LendMcpCommandsAndViews.HitlApprovalResponse> getHitlApproval(
+            Authentication authentication,
             @RequestHeader("X-FAPI-Interaction-ID") String interactionId,
             @PathVariable("approvalId") UUID approvalId) {
         return ResponseEntity.ok()
                 .header(LendMcpFapiDpopFilter.INTERACTION_ID_HEADER, interactionId)
-                .body(service.getHitlApproval(approvalId));
+                .body(service.getHitlApproval(callerFrom(authentication), approvalId));
     }
 
     @PostMapping("/hitl-approvals/{approvalId}/decide")
@@ -127,14 +152,24 @@ public class LendMcpController {
             @RequestHeader(value = "traceparent", required = false) String traceparent,
             @PathVariable("approvalId") UUID approvalId,
             @Valid @RequestBody LendMcpCommandsAndViews.DecideHitlApprovalRequest request) {
-        String actor = authentication != null ? authentication.getName() : "human-approver";
         return ResponseEntity.ok()
                 .header(LendMcpFapiDpopFilter.INTERACTION_ID_HEADER, interactionId)
                 .body(service.decideHitlApproval(
+                        callerFrom(authentication),
                         approvalId,
-                        actor,
                         request,
                         idempotencyKey,
                         traceparent));
+    }
+
+    private static LendMcpCommandsAndViews.CallerPrincipal callerFrom(Authentication authentication) {
+        if (authentication == null || !authentication.isAuthenticated() || authentication.getName() == null) {
+            throw new AccessDeniedException("Authenticated caller principal is required");
+        }
+        Set<String> roles = authentication.getAuthorities().stream()
+                .map(GrantedAuthority::getAuthority)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return new LendMcpCommandsAndViews.CallerPrincipal(authentication.getName(), roles);
     }
 }

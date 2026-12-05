@@ -220,5 +220,133 @@ class LendAgentMandateDomainTest {
                 .isInstanceOf(MandatePolicyViolationException.class)
                 .extracting("denialCode")
                 .isEqualTo("HITL_APPROVAL_REJECTED");
+
+        // Approved HITL transitions cleanly to single-use CONSUMED and rejects replay or re-decision
+        HitlApprovalRequest consumed = approved.markConsumed(NOW.plusSeconds(36));
+        assertThat(consumed.status()).isEqualTo(HitlStatus.CONSUMED);
+        assertThatThrownBy(() -> consumed.assertUsableFor(
+                "mandate-hitl-1",
+                LendToolOperation.LOAN_OFFER_ACCEPT_HITL,
+                "bank-partner-1",
+                BigInteger.valueOf(250_000L),
+                "TRY",
+                NOW.plusSeconds(37)))
+                .isInstanceOf(MandatePolicyViolationException.class)
+                .extracting("denialCode")
+                .isEqualTo("HITL_ALREADY_CONSUMED");
+        assertThatThrownBy(() -> consumed.markConsumed(NOW.plusSeconds(38)))
+                .isInstanceOf(MandatePolicyViolationException.class)
+                .extracting("denialCode")
+                .isEqualTo("HITL_ALREADY_CONSUMED");
+        assertThatThrownBy(() -> consumed.decide(true, "cust-1", "replay", NOW.plusSeconds(38)))
+                .isInstanceOf(MandatePolicyViolationException.class)
+                .extracting("denialCode")
+                .isEqualTo("HITL_ALREADY_CONSUMED");
+        assertThatThrownBy(() -> rejected.markConsumed(NOW.plusSeconds(38)))
+                .isInstanceOf(MandatePolicyViolationException.class)
+                .extracting("denialCode")
+                .isEqualTo("HITL_APPROVAL_REJECTED");
+        assertThatThrownBy(() -> expired.markConsumed(NOW.plusSeconds(125)))
+                .isInstanceOf(MandatePolicyViolationException.class)
+                .extracting("denialCode")
+                .isEqualTo("HITL_APPROVAL_EXPIRED");
+        assertThatThrownBy(() -> pending.markConsumed(NOW.plusSeconds(10)))
+                .isInstanceOf(HitlApprovalRequiredException.class);
+        assertThatThrownBy(() -> approved.decide(false, "cust-1", "late change", NOW.plusSeconds(40)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> pending.decide(true, "cust-1", "timed out", NOW.plusSeconds(121)))
+                .isInstanceOf(MandatePolicyViolationException.class)
+                .extracting("denialCode")
+                .isEqualTo("HITL_APPROVAL_EXPIRED");
+        assertThat(approved.expireIfTimedOut(NOW.plusSeconds(500)).status()).isEqualTo(HitlStatus.APPROVED);
+    }
+
+    @Test
+    void enforcesPositiveCapsZeroAmountGuardAndMandateMetadataAccessors() {
+        assertThatThrownBy(() -> LendAgentMandate.issue(
+                "m-zero-cap",
+                "agent-1",
+                "cust-1",
+                TRY,
+                BigInteger.ZERO,
+                BigInteger.TEN,
+                BigInteger.TEN,
+                BigInteger.ZERO,
+                60L,
+                Set.of("m1"),
+                Set.of(LendToolOperation.WALLET_TRANSFER),
+                NOW.plusSeconds(600),
+                NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThatThrownBy(() -> LendAgentMandate.issue(
+                "m-bad-timeout",
+                "agent-1",
+                "cust-1",
+                TRY,
+                BigInteger.TEN,
+                BigInteger.TEN,
+                BigInteger.TEN,
+                BigInteger.ZERO,
+                5L,
+                Set.of("m1"),
+                Set.of(LendToolOperation.WALLET_TRANSFER),
+                NOW.plusSeconds(600),
+                NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        assertThatThrownBy(() -> LendAgentMandate.issue(
+                " ",
+                "agent-1",
+                "cust-1",
+                TRY,
+                BigInteger.TEN,
+                BigInteger.TEN,
+                BigInteger.TEN,
+                BigInteger.ZERO,
+                60L,
+                Set.of("m1"),
+                Set.of(LendToolOperation.WALLET_TRANSFER),
+                NOW.plusSeconds(600),
+                NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        LendAgentMandate m = LendAgentMandate.issue(
+                "m-meta-1",
+                "agent-meta",
+                "cust-meta",
+                TRY,
+                BigInteger.valueOf(100),
+                BigInteger.valueOf(200),
+                BigInteger.valueOf(300),
+                BigInteger.valueOf(50),
+                60L,
+                Set.of("m1"),
+                Set.of(LendToolOperation.WALLET_TRANSFER),
+                NOW.plusSeconds(600),
+                NOW);
+        assertThat(m.getAgentId()).isEqualTo("agent-meta");
+        assertThat(m.getCustomerRef()).isEqualTo("cust-meta");
+        assertThat(m.getPerTxCapMinorUnits()).isEqualTo(BigInteger.valueOf(100));
+        assertThat(m.getDailyCapMinorUnits()).isEqualTo(BigInteger.valueOf(200));
+        assertThat(m.getMonthlyCapMinorUnits()).isEqualTo(BigInteger.valueOf(300));
+        assertThat(m.getHitlApprovalThresholdMinorUnits()).isEqualTo(BigInteger.valueOf(50));
+        assertThat(m.getHitlTimeoutSeconds()).isEqualTo(60L);
+        assertThat(m.getAllowedCounterparties()).containsExactly("m1");
+        assertThat(m.getAllowedOperations()).containsExactly(LendToolOperation.WALLET_TRANSFER);
+        assertThat(m.getExpiresAt()).isEqualTo(NOW.plusSeconds(600));
+        assertThat(m.getDailySpentMinorUnits()).isEqualTo(BigInteger.ZERO);
+        assertThat(m.getVersion()).isEqualTo(1L);
+
+        assertThatThrownBy(() -> m.checkExecutionAllowed(
+                LendToolOperation.WALLET_TRANSFER, "m1", BigInteger.ZERO, TRY, NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        m.revoke("First revoke", NOW.plusSeconds(5));
+        long revVersion = m.getVersion();
+        m.revoke("Idempotent second revoke", NOW.plusSeconds(6));
+        assertThat(m.getVersion()).isEqualTo(revVersion);
+        assertThat(m.getRevokedAt()).isEqualTo(NOW.plusSeconds(5));
+        assertThat(m.getRevocationReason()).isEqualTo("First revoke");
     }
 }

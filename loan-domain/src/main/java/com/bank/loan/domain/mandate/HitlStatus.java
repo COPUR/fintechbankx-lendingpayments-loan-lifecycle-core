@@ -7,5 +7,6 @@ public enum HitlStatus {
     PENDING,
     APPROVED,
     REJECTED,
-    EXPIRED
+    EXPIRED,
+    CONSUMED
 }

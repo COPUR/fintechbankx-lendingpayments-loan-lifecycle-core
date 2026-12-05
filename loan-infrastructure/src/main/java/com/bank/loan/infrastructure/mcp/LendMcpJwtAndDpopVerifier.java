@@ -30,6 +30,8 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 /**
@@ -38,6 +40,10 @@ import org.springframework.stereotype.Component;
  */
 @Component
 public class LendMcpJwtAndDpopVerifier {
+
+    public static final String DEFAULT_EXPECTED_ISSUER = "https://auth.fintechbankx.internal";
+    public static final String DEFAULT_EXPECTED_AUDIENCE = "lend-mandate-mcp";
+    private static final int DEFAULT_MAX_DPOP_JTI_CACHE = 10_000;
 
     private static final Set<JWSAlgorithm> ALLOWED_ALGS = Set.of(JWSAlgorithm.ES256, JWSAlgorithm.RS256);
     private static final long MAX_IAT_PAST_SECONDS = 300L;
@@ -48,11 +54,48 @@ public class LendMcpJwtAndDpopVerifier {
 
     private final LendMcpAuthJwkRegistry jwkRegistry;
     private final Clock clock;
+    private final String expectedIssuer;
+    private final String expectedAudience;
+    private final int maxSeenDpopJtis;
     private final ConcurrentMap<String, Instant> seenDpopJtis = new ConcurrentHashMap<>();
 
+    @Autowired
+    public LendMcpJwtAndDpopVerifier(
+            LendMcpAuthJwkRegistry jwkRegistry,
+            Clock clock,
+            Environment environment) {
+        this(
+                jwkRegistry,
+                clock,
+                environment.getProperty("lend.mcp.security.expected-issuer", DEFAULT_EXPECTED_ISSUER),
+                environment.getProperty("lend.mcp.security.expected-audience", DEFAULT_EXPECTED_AUDIENCE),
+                DEFAULT_MAX_DPOP_JTI_CACHE);
+    }
+
     public LendMcpJwtAndDpopVerifier(LendMcpAuthJwkRegistry jwkRegistry, Clock clock) {
+        this(jwkRegistry, clock, DEFAULT_EXPECTED_ISSUER, DEFAULT_EXPECTED_AUDIENCE, DEFAULT_MAX_DPOP_JTI_CACHE);
+    }
+
+    public LendMcpJwtAndDpopVerifier(
+            LendMcpAuthJwkRegistry jwkRegistry,
+            Clock clock,
+            String expectedIssuer,
+            String expectedAudience,
+            int maxSeenDpopJtis) {
         this.jwkRegistry = Objects.requireNonNull(jwkRegistry, "jwkRegistry must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        if (expectedIssuer == null || expectedIssuer.isBlank()) {
+            throw new IllegalArgumentException("expectedIssuer must not be blank");
+        }
+        if (expectedAudience == null || expectedAudience.isBlank()) {
+            throw new IllegalArgumentException("expectedAudience must not be blank");
+        }
+        if (maxSeenDpopJtis <= 0) {
+            throw new IllegalArgumentException("maxSeenDpopJtis must be positive");
+        }
+        this.expectedIssuer = expectedIssuer.trim();
+        this.expectedAudience = expectedAudience.trim();
+        this.maxSeenDpopJtis = maxSeenDpopJtis;
     }
 
     public VerifiedCaller verify(
@@ -75,6 +118,7 @@ public class LendMcpJwtAndDpopVerifier {
         JWTClaimsSet accessClaims = extractClaims(accessJwt, "Malformed JWT claims");
         Instant now = clock.instant();
         validateTemporalClaims(accessClaims, now);
+        validateIssuerAndAudience(accessClaims);
 
         String subject = accessClaims.getSubject();
         if (subject == null || subject.isBlank()) {
@@ -97,7 +141,27 @@ public class LendMcpJwtAndDpopVerifier {
         if (candidates.isEmpty() || ((kid == null || kid.isBlank()) && candidates.size() != 1)) {
             throw new WalletAuthenticationException("No unambiguous trusted public key matched access token");
         }
-        verifyWithPublicJwk(accessJwt, candidates.getFirst(), alg, "Invalid access token signature");
+        WalletAuthenticationException lastError = null;
+        for (JWK candidate : candidates) {
+            try {
+                verifyWithPublicJwk(accessJwt, candidate, alg, "Invalid access token signature");
+                return;
+            } catch (WalletAuthenticationException ex) {
+                lastError = ex;
+            }
+        }
+        throw lastError != null ? lastError : new WalletAuthenticationException("Invalid access token signature");
+    }
+
+    private void validateIssuerAndAudience(JWTClaimsSet claims) {
+        String issuer = claims.getIssuer();
+        if (issuer == null || !expectedIssuer.equals(issuer.trim())) {
+            throw new WalletAuthenticationException("Access token iss claim mismatch");
+        }
+        List<String> audiences = claims.getAudience();
+        if (audiences == null || !audiences.contains(expectedAudience)) {
+            throw new WalletAuthenticationException("Access token aud claim mismatch");
+        }
     }
 
     private static void validateTemporalClaims(JWTClaimsSet claims, Instant now) {
@@ -169,11 +233,22 @@ public class LendMcpJwtAndDpopVerifier {
         if (jti == null || jti.isBlank()) {
             throw new WalletAuthenticationException("DPoP proof missing jti");
         }
+        recordSeenDpopJti(expectedJkt, jti.trim(), now);
+    }
+
+    private synchronized void recordSeenDpopJti(String jkt, String jti, Instant now) {
         seenDpopJtis.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
-        Instant jtiExpiry = now.plusSeconds(MAX_IAT_PAST_SECONDS);
-        if (seenDpopJtis.putIfAbsent(jti, jtiExpiry) != null) {
+        String cacheKey = jkt + ":" + jti;
+        if (seenDpopJtis.containsKey(cacheKey)) {
             throw new WalletAuthenticationException("DPoP jti replay detected");
         }
+        if (seenDpopJtis.size() >= maxSeenDpopJtis) {
+            seenDpopJtis.entrySet().stream()
+                    .min(Map.Entry.comparingByValue())
+                    .map(Map.Entry::getKey)
+                    .ifPresent(seenDpopJtis::remove);
+        }
+        seenDpopJtis.put(cacheKey, now.plusSeconds(MAX_IAT_PAST_SECONDS));
     }
 
     private static String extractRequiredCnfJkt(JWTClaimsSet claims) {
@@ -279,8 +354,13 @@ public class LendMcpJwtAndDpopVerifier {
     }
 
     private static String normalizeRequestHtu(HttpServletRequest request) {
-        String scheme = request.getScheme().toLowerCase(Locale.ROOT);
-        String host = request.getServerName().toLowerCase(Locale.ROOT);
+        String rawScheme = request.getScheme();
+        String rawHost = request.getServerName();
+        if (rawScheme == null || rawScheme.isBlank() || rawHost == null || rawHost.isBlank()) {
+            throw new WalletAuthenticationException("Invalid HTTP request target URI");
+        }
+        String scheme = rawScheme.toLowerCase(Locale.ROOT);
+        String host = rawHost.toLowerCase(Locale.ROOT);
         int port = request.getServerPort();
         boolean includePort = port > 0
                 && !("http".equals(scheme) && port == 80)
@@ -294,8 +374,19 @@ public class LendMcpJwtAndDpopVerifier {
     }
 
     private static String normalizeUriString(String rawUri) {
+        if (rawUri == null || rawUri.isBlank()) {
+            return "";
+        }
         try {
             URI parsed = URI.create(rawUri);
+            if (parsed.getRawQuery() != null
+                    || parsed.getRawFragment() != null
+                    || parsed.getRawUserInfo() != null) {
+                return "";
+            }
+            if (parsed.getScheme() == null || parsed.getHost() == null || parsed.getHost().isBlank()) {
+                return "";
+            }
             String scheme = parsed.getScheme().toLowerCase(Locale.ROOT);
             String host = parsed.getHost().toLowerCase(Locale.ROOT);
             int port = parsed.getPort();
@@ -306,7 +397,8 @@ public class LendMcpJwtAndDpopVerifier {
             if (includePort) {
                 sb.append(':').append(port);
             }
-            sb.append(parsed.getRawPath());
+            String path = parsed.getRawPath();
+            sb.append(path == null || path.isEmpty() ? "/" : path);
             return sb.toString();
         } catch (IllegalArgumentException | NullPointerException ex) {
             return "";

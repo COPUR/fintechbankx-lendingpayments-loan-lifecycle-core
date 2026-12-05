@@ -77,6 +77,11 @@ public record HitlApprovalRequest(
     }
 
     public HitlApprovalRequest decide(boolean approved, String actor, String decisionComment, Instant now) {
+        if (status == HitlStatus.CONSUMED) {
+            throw new MandatePolicyViolationException(
+                    "HITL_ALREADY_CONSUMED",
+                    "HITL approval already consumed: " + approvalId);
+        }
         if (status == HitlStatus.EXPIRED || (status == HitlStatus.PENDING && now.isAfter(expiresAt))) {
             throw new MandatePolicyViolationException(
                     "HITL_APPROVAL_EXPIRED",
@@ -100,6 +105,42 @@ public record HitlApprovalRequest(
                 decisionComment);
     }
 
+    public HitlApprovalRequest markConsumed(Instant now) {
+        if (status == HitlStatus.CONSUMED) {
+            throw new MandatePolicyViolationException(
+                    "HITL_ALREADY_CONSUMED",
+                    "HITL approval already consumed: " + approvalId);
+        }
+        if (now.isAfter(expiresAt) || status == HitlStatus.EXPIRED) {
+            throw new MandatePolicyViolationException(
+                    "HITL_APPROVAL_EXPIRED",
+                    "HITL approval expired (default-deny): " + approvalId);
+        }
+        if (status == HitlStatus.REJECTED) {
+            throw new MandatePolicyViolationException(
+                    "HITL_APPROVAL_REJECTED",
+                    "HITL approval was rejected: " + approvalId);
+        }
+        if (status != HitlStatus.APPROVED) {
+            throw new HitlApprovalRequiredException(
+                    approvalId,
+                    "HITL approval still pending decision: " + approvalId);
+        }
+        return new HitlApprovalRequest(
+                approvalId,
+                mandateId,
+                operation,
+                counterpartyId,
+                amountMinorUnits,
+                currency,
+                requestedAt,
+                expiresAt,
+                HitlStatus.CONSUMED,
+                decidedBy,
+                decidedAt,
+                comment);
+    }
+
     public void assertUsableFor(
             String targetMandateId,
             LendToolOperation targetOperation,
@@ -107,6 +148,11 @@ public record HitlApprovalRequest(
             BigInteger targetAmount,
             String targetCurrency,
             Instant now) {
+        if (status == HitlStatus.CONSUMED) {
+            throw new MandatePolicyViolationException(
+                    "HITL_ALREADY_CONSUMED",
+                    "HITL approval already consumed: " + approvalId);
+        }
         if (now.isAfter(expiresAt) || status == HitlStatus.EXPIRED) {
             throw new MandatePolicyViolationException(
                     "HITL_APPROVAL_EXPIRED",

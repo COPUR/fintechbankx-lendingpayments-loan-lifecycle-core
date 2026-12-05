@@ -184,9 +184,22 @@ paths:
       summary: Guarded MCP JSON-RPC 2.0 endpoint supporting tools/list and tools/call
       parameters:
         - $ref: '#/components/parameters/FapiInteractionIdHeader'
-        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Required for tools/call executions; optional for read-only tools/list
+          schema:
+            type: string
+            pattern: '^[a-zA-Z0-9_-]{16,64}$'
         - $ref: '#/components/parameters/TraceparentHeader'
-        - $ref: '#/components/parameters/AgentMandateIdHeader'
+        - name: X-Agent-Mandate-ID
+          in: header
+          required: false
+          description: Required for tools/call executions; optional for read-only tools/list
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
       requestBody:
         required: true
         content:
@@ -206,8 +219,12 @@ paths:
           $ref: '#/components/responses/UnauthorizedProblem'
         '403':
           $ref: '#/components/responses/ForbiddenProblem'
+        '404':
+          $ref: '#/components/responses/NotFoundProblem'
         '409':
           $ref: '#/components/responses/ConflictProblem'
+        '422':
+          $ref: '#/components/responses/UnprocessableProblem'
   /api/v1/lend/mcp/hitl-approvals/{approvalId}:
     get:
       tags: [HITL Approvals]
@@ -379,9 +396,9 @@ components:
         agentId: { type: string, minLength: 3, maxLength: 64 }
         customerRef: { type: string, minLength: 3, maxLength: 64 }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
-        perTxCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
-        dailyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
-        monthlyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        perTxCapMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
+        dailyCapMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
+        monthlyCapMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
         hitlApprovalThresholdMinorUnits: { type: string, pattern: '^[0-9]+$' }
         hitlTimeoutSeconds: { type: integer, minimum: 10, maximum: 86400 }
         allowedCounterparties:
@@ -464,7 +481,7 @@ components:
             - lend_loan_underwriting_check
         walletId: { type: ['string', 'null'] }
         counterpartyId: { type: string, minLength: 2, maxLength: 128 }
-        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        amountMinorUnits: { type: string, pattern: '^[1-9][0-9]*$' }
         currency: { type: string, pattern: '^[A-Z]{3}$' }
         referenceId: { type: ['string', 'null'] }
         termMonths: { type: ['integer', 'null'], minimum: 1, maximum: 60 }
@@ -517,8 +534,9 @@ components:
         id: { type: string, minLength: 1 }
         method: { type: string, enum: ['tools/list', 'tools/call'] }
         params:
-          type: ['object', 'null']
-          $ref: '#/components/schemas/ExecuteMcpToolRequest'
+          oneOf:
+            - $ref: '#/components/schemas/ExecuteMcpToolRequest'
+            - type: 'null'
     McpJsonRpcResponse:
       type: object
       additionalProperties: false
@@ -561,7 +579,7 @@ components:
         counterpartyId: { type: string }
         amountMinorUnits: { type: string }
         currency: { type: string }
-        status: { type: string, enum: [PENDING, APPROVED, REJECTED, EXPIRED] }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, EXPIRED, CONSUMED] }
         requestedAt: { type: string, format: date-time }
         expiresAt: { type: string, format: date-time }
         decidedBy: { type: ['string', 'null'] }

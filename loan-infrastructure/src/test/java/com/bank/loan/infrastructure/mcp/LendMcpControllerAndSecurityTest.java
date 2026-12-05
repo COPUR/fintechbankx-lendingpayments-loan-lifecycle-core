@@ -15,15 +15,28 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.bank.loan.application.CustomerCreditService;
+import com.bank.loan.application.LoanManagementService;
 import com.bank.loan.application.mcp.LendMandateAndMcpService;
+import com.bank.loan.application.mcp.LendMcpCommandsAndViews;
 import com.bank.loan.application.mcp.LendMcpOutboxMessage;
 import com.bank.loan.application.wallet.OpenWalletCommand;
 import com.bank.loan.application.wallet.TopUpWalletCommand;
 import com.bank.loan.application.wallet.WalletLedgerService;
 import com.bank.loan.application.wallet.WalletView;
+import com.bank.loan.domain.Loan;
+import com.bank.loan.domain.LoanId;
+import com.bank.loan.domain.LoanRepository;
+import com.bank.loan.domain.LoanStatus;
+import com.bank.loan.domain.mandate.HitlStatus;
+import com.bank.loan.domain.mandate.LendAgentMandate;
+import com.bank.loan.domain.mandate.LendToolOperation;
+import com.bank.loan.domain.mandate.MandatePolicyViolationException;
 import com.bank.loan.domain.wallet.KycLevel;
 import com.bank.loan.domain.wallet.TopUpRail;
 import com.bank.loan.domain.wallet.WalletRepository;
+import com.bank.shared.kernel.domain.CustomerId;
+import com.bank.shared.kernel.domain.Money;
 import com.bank.loan.infrastructure.wallet.InMemoryWalletIdempotencyStore;
 import com.bank.loan.infrastructure.wallet.InMemoryWalletLedgerRepository;
 import com.bank.loan.infrastructure.wallet.InMemoryWalletMandatePolicy;
@@ -41,12 +54,14 @@ import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
+import com.nimbusds.jose.jwk.JWK;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import java.io.IOException;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -58,13 +73,18 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Currency;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -153,9 +173,9 @@ class LendMcpControllerAndSecurityTest {
                 Map.entry("agentId", "agent-lend-1"),
                 Map.entry("customerRef", "cust-mcp-01"),
                 Map.entry("currency", "TRY"),
-                Map.entry("perTxCapMinorUnits", "50000"),
-                Map.entry("dailyCapMinorUnits", "80000"),
-                Map.entry("monthlyCapMinorUnits", "200000"),
+                Map.entry("perTxCapMinorUnits", "250000"),
+                Map.entry("dailyCapMinorUnits", "400000"),
+                Map.entry("monthlyCapMinorUnits", "1000000"),
                 Map.entry("hitlApprovalThresholdMinorUnits", "40000"),
                 Map.entry("hitlTimeoutSeconds", 300),
                 Map.entry("allowedCounterparties", List.of("merchant-hepsi-1", "bank-partner-1")),
@@ -259,7 +279,7 @@ class LendMcpControllerAndSecurityTest {
         String loanAcceptBody = mapper.writeValueAsString(Map.of(
                 "toolName", "lend_loan_offer_accept",
                 "counterpartyId", "bank-partner-1",
-                "amountMinorUnits", "25000",
+                "amountMinorUnits", "150000",
                 "currency", "TRY",
                 "referenceId", "offer-mcp-99",
                 "termMonths", 12,
@@ -331,12 +351,14 @@ class LendMcpControllerAndSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(mapper.writeValueAsString(Map.of(
                                 "toolName", "lend_wallet_transfer",
+                                "walletId", wallet.walletId(),
                                 "counterpartyId", "merchant-hepsi-1",
                                 "amountMinorUnits", "500",
                                 "currency", "TRY",
                                 "dryRun", false))))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.referenceResult").value(org.hamcrest.Matchers.containsString("ledgerRef=")));
+                .andExpect(jsonPath("$.referenceResult").value(org.hamcrest.Matchers.containsString("debited=500")));
+        assertThat(walletLedgerService.getWallet(wallet.walletId()).balanceMinorUnits()).isEqualTo(69_500L);
 
         String decidePath = "/api/v1/lend/mcp/hitl-approvals/" + approvalId + "/decide";
         mockMvc.perform(post(decidePath)
@@ -349,11 +371,11 @@ class LendMcpControllerAndSecurityTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("APPROVED"));
 
-        // Agent executes with approved hitlApprovalId -> 200 EXECUTED
+        // Agent executes with approved hitlApprovalId -> 200 EXECUTED via real LoanManagementService
         String approvedLoanBody = mapper.writeValueAsString(Map.of(
                 "toolName", "lend_loan_offer_accept",
                 "counterpartyId", "bank-partner-1",
-                "amountMinorUnits", "25000",
+                "amountMinorUnits", "150000",
                 "currency", "TRY",
                 "referenceId", "offer-mcp-99",
                 "termMonths", 12,
@@ -368,7 +390,27 @@ class LendMcpControllerAndSecurityTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(approvedLoanBody))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.outcome").value("EXECUTED"));
+                .andExpect(jsonPath("$.outcome").value("EXECUTED"))
+                .andExpect(jsonPath("$.referenceResult").value(org.hamcrest.Matchers.containsString("loanId=")));
+
+        // HITL is now CONSUMED and cannot be replayed with a fresh Idempotency-Key
+        mockMvc.perform(get(hitlGetPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Authorization", "DPoP " + customerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + hitlGetPath, customerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CONSUMED"));
+
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-hitl-replay-0002")
+                        .header("X-Agent-Mandate-ID", mandateId)
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(approvedLoanBody))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("HITL_ALREADY_CONSUMED"));
 
         // 5. Over-cap denial persists without rollback and replays idempotently
         String overCapBody = mapper.writeValueAsString(Map.of(
@@ -558,6 +600,8 @@ class LendMcpControllerAndSecurityTest {
         SignedJWT ecJwt = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.ES256).keyID("auth-ec-direct").build(),
                 new JWTClaimsSet.Builder()
+                        .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                        .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
                         .subject("ec-agent")
                         .issueTime(Date.from(FIXED_NOW))
                         .expirationTime(Date.from(FIXED_NOW.plusSeconds(300)))
@@ -582,8 +626,478 @@ class LendMcpControllerAndSecurityTest {
                 req, "DPoP " + ecToken, mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + "/other", ecToken)))
                 .hasMessageContaining("htu");
         assertThatThrownBy(() -> directVerifier.verify(
+                req, "DPoP " + ecToken, mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + toolsPath + "?q=1", ecToken)))
+                .hasMessageContaining("htu");
+        assertThatThrownBy(() -> directVerifier.verify(
+                req, "DPoP " + ecToken, mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + toolsPath + "#frag", ecToken)))
+                .hasMessageContaining("htu");
+        assertThatThrownBy(() -> directVerifier.verify(
+                req, "DPoP " + ecToken, mintEcDpop(EC_DPOP_KEY, "GET", "http://user@localhost" + toolsPath, ecToken)))
+                .hasMessageContaining("htu");
+        assertThatThrownBy(() -> directVerifier.verify(
                 req, "DPoP " + ecToken, mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + toolsPath, "other-token")))
                 .hasMessageContaining("ath");
+
+        // Wrong iss / aud / unknown kid must fail closed
+        SignedJWT wrongIssJwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.ES256).keyID("auth-ec-direct").build(),
+                new JWTClaimsSet.Builder()
+                        .issuer("https://evil.example")
+                        .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
+                        .subject("ec-agent")
+                        .expirationTime(Date.from(FIXED_NOW.plusSeconds(300)))
+                        .claim("role", "AGENT")
+                        .claim("cnf", Map.of("jkt", EC_DPOP_KEY.computeThumbprint().toString()))
+                        .build());
+        wrongIssJwt.sign(new ECDSASigner(ecAuthKey));
+        assertThatThrownBy(() -> directVerifier.verify(
+                req, "DPoP " + wrongIssJwt.serialize(),
+                mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + toolsPath, wrongIssJwt.serialize())))
+                .hasMessageContaining("iss");
+
+        SignedJWT wrongAudJwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.ES256).keyID("auth-ec-direct").build(),
+                new JWTClaimsSet.Builder()
+                        .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                        .audience("other-api")
+                        .subject("ec-agent")
+                        .expirationTime(Date.from(FIXED_NOW.plusSeconds(300)))
+                        .claim("role", "AGENT")
+                        .claim("cnf", Map.of("jkt", EC_DPOP_KEY.computeThumbprint().toString()))
+                        .build());
+        wrongAudJwt.sign(new ECDSASigner(ecAuthKey));
+        assertThatThrownBy(() -> directVerifier.verify(
+                req, "DPoP " + wrongAudJwt.serialize(),
+                mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + toolsPath, wrongAudJwt.serialize())))
+                .hasMessageContaining("aud");
+
+        // Registry with kid == null key must NOT satisfy non-blank unknown kid lookup
+        LendMcpAuthJwkRegistry strictRegistry = new LendMcpAuthJwkRegistry(
+                webApplicationContext.getBeanProvider(RSAPublicKey.class),
+                webApplicationContext.getBeanProvider(ECPublicKey.class));
+        strictRegistry.clear();
+        strictRegistry.registerPublicKey(new ECKey.Builder(Curve.P_256, ecAuthKey.toECPublicKey()).build());
+        assertThat(strictRegistry.findCandidates("unknown-kid")).isEmpty();
+
+        // Bounded seenDpopJtis eviction preserves capacity=2
+        LendMcpJwtAndDpopVerifier smallCacheVerifier = new LendMcpJwtAndDpopVerifier(
+                registry,
+                Clock.fixed(FIXED_NOW, ZoneOffset.UTC),
+                LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER,
+                LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE,
+                2);
+        for (int i = 0; i < 4; i++) {
+            smallCacheVerifier.verify(
+                    req,
+                    "DPoP " + ecToken,
+                    mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + toolsPath, ecToken));
+        }
+
+        // SecurityContextHolder must always be cleared after HTTP filter completes
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
+    }
+
+    @Test
+    void enforcesOwnershipStrictDtoRejectionFailClosedWalletLoanAndInsufficientCredit422() throws Exception {
+        WalletView victimWallet = walletLedgerService.openWallet(
+                new OpenWalletCommand("cust-victim-02", KycLevel.VERIFIED, "TRY"),
+                "idem-open-wallet-victim-02",
+                TRACEPARENT,
+                null);
+        walletLedgerService.topUpWallet(
+                victimWallet.walletId(),
+                new TopUpWalletCommand(200_000L, "TRY", TopUpRail.CARD, "card-src-v"),
+                "idem-topup-wallet-victim-02",
+                TRACEPARENT,
+                null);
+
+        String ownerToken = mintRsaToken("cust-owner-01", List.of("CUSTOMER"), EC_DPOP_KEY);
+        String agentToken = mintRsaToken("agent-owner-01", List.of("AGENT"), EC_DPOP_KEY);
+        String rogueAgentToken = mintRsaToken("agent-rogue-99", List.of("AGENT"), EC_DPOP_KEY);
+        String rogueCustomerToken = mintRsaToken("cust-rogue-99", List.of("CUSTOMER"), EC_DPOP_KEY);
+        String lowCreditCustomerToken = mintRsaToken("cust-low-credit", List.of("CUSTOMER"), EC_DPOP_KEY);
+        String selfApproveBanker = mintRsaToken("agent-owner-01", List.of("BANKER"), EC_DPOP_KEY);
+
+        String mandatePath = "/api/v1/lend/mcp/mandates";
+        String execPath = "/api/v1/lend/mcp/tools/execute";
+
+        // 1. Unknown JSON property & zero amount & malformed JSON -> 400 INVALID_REQUEST
+        mockMvc.perform(post(mandatePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-unknown-prop-01")
+                        .header("Authorization", "DPoP " + ownerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + mandatePath, ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.ofEntries(
+                                Map.entry("mandateId", "mandate-sec-1"),
+                                Map.entry("agentId", "agent-owner-01"),
+                                Map.entry("customerRef", "cust-owner-01"),
+                                Map.entry("currency", "TRY"),
+                                Map.entry("perTxCapMinorUnits", "200000"),
+                                Map.entry("dailyCapMinorUnits", "400000"),
+                                Map.entry("monthlyCapMinorUnits", "800000"),
+                                Map.entry("hitlApprovalThresholdMinorUnits", "50000"),
+                                Map.entry("hitlTimeoutSeconds", 120),
+                                Map.entry("allowedCounterparties", List.of("merchant-hepsi-1")),
+                                Map.entry("allowedOperations", List.of("WALLET_TRANSFER")),
+                                Map.entry("expiresAt", FIXED_NOW.plusSeconds(3600).toString()),
+                                Map.entry("unexpectedField", "hack")))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        mockMvc.perform(post(mandatePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-malformed-json-01")
+                        .header("Authorization", "DPoP " + ownerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + mandatePath, ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{broken-json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        // Customer rogue cannot issue mandate for cust-owner-01 -> 403 CALLER_OWNERSHIP_DENIED
+        String validMandateBody = mapper.writeValueAsString(Map.ofEntries(
+                Map.entry("mandateId", "mandate-own-01"),
+                Map.entry("agentId", "agent-owner-01"),
+                Map.entry("customerRef", "cust-owner-01"),
+                Map.entry("currency", "TRY"),
+                Map.entry("perTxCapMinorUnits", "200000"),
+                Map.entry("dailyCapMinorUnits", "400000"),
+                Map.entry("monthlyCapMinorUnits", "800000"),
+                Map.entry("hitlApprovalThresholdMinorUnits", "50000"),
+                Map.entry("hitlTimeoutSeconds", 120),
+                Map.entry("allowedCounterparties", List.of("merchant-hepsi-1", "bank-partner-1")),
+                Map.entry("allowedOperations", List.of("WALLET_TRANSFER", "LOAN_OFFER_ACCEPT_HITL")),
+                Map.entry("expiresAt", FIXED_NOW.plusSeconds(3600).toString())));
+
+        mockMvc.perform(post(mandatePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-rogue-cust-issue-1")
+                        .header("Authorization", "DPoP " + rogueCustomerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + mandatePath, rogueCustomerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validMandateBody))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CALLER_OWNERSHIP_DENIED"));
+
+        mockMvc.perform(post(mandatePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-owner-cust-issue-1")
+                        .header("Authorization", "DPoP " + ownerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + mandatePath, ownerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(validMandateBody))
+                .andExpect(status().isCreated());
+
+        // Rogue agent cannot read or execute mandate-own-01 -> 403 CALLER_OWNERSHIP_DENIED
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-rogue-agent-exec-1")
+                        .header("X-Agent-Mandate-ID", "mandate-own-01")
+                        .header("Authorization", "DPoP " + rogueAgentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, rogueAgentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_wallet_transfer",
+                                "walletId", victimWallet.walletId(),
+                                "counterpartyId", "merchant-hepsi-1",
+                                "amountMinorUnits", "500",
+                                "currency", "TRY",
+                                "dryRun", false))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CALLER_OWNERSHIP_DENIED"));
+
+        // Zero amount fails validation 400; blank walletId fails closed 400; cross-customer wallet fails 403
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-zero-amount-0001")
+                        .header("X-Agent-Mandate-ID", "mandate-own-01")
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_wallet_transfer",
+                                "walletId", victimWallet.walletId(),
+                                "counterpartyId", "merchant-hepsi-1",
+                                "amountMinorUnits", "0",
+                                "currency", "TRY",
+                                "dryRun", false))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-missing-wallet-01")
+                        .header("X-Agent-Mandate-ID", "mandate-own-01")
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_wallet_transfer",
+                                "counterpartyId", "merchant-hepsi-1",
+                                "amountMinorUnits", "500",
+                                "currency", "TRY",
+                                "dryRun", false))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"));
+
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-victim-wallet-01")
+                        .header("X-Agent-Mandate-ID", "mandate-own-01")
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_wallet_transfer",
+                                "walletId", victimWallet.walletId(),
+                                "counterpartyId", "merchant-hepsi-1",
+                                "amountMinorUnits", "500",
+                                "currency", "TRY",
+                                "dryRun", false))))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("WALLET_OWNERSHIP_MISMATCH"));
+
+        // Non-existent wallet -> 404 NOT_FOUND
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-404-wallet-0001")
+                        .header("X-Agent-Mandate-ID", "mandate-own-01")
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_wallet_transfer",
+                                "walletId", "WAL-DOES-NOT-EXIST",
+                                "counterpartyId", "merchant-hepsi-1",
+                                "amountMinorUnits", "500",
+                                "currency", "TRY",
+                                "dryRun", false))))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"));
+
+        // Dual control: agent-owner-01 cannot self-approve even with BANKER role; InsufficientCredit -> 422
+        String lowCreditMandateBody = mapper.writeValueAsString(Map.ofEntries(
+                Map.entry("mandateId", "mandate-low-credit-1"),
+                Map.entry("agentId", "agent-owner-01"),
+                Map.entry("customerRef", "cust-low-credit"),
+                Map.entry("currency", "TRY"),
+                Map.entry("perTxCapMinorUnits", "250000"),
+                Map.entry("dailyCapMinorUnits", "500000"),
+                Map.entry("monthlyCapMinorUnits", "900000"),
+                Map.entry("hitlApprovalThresholdMinorUnits", "10000"),
+                Map.entry("hitlTimeoutSeconds", 120),
+                Map.entry("allowedCounterparties", List.of("bank-partner-1")),
+                Map.entry("allowedOperations", List.of("LOAN_OFFER_ACCEPT_HITL")),
+                Map.entry("expiresAt", FIXED_NOW.plusSeconds(3600).toString())));
+        mockMvc.perform(post(mandatePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-low-credit-iss-1")
+                        .header("Authorization", "DPoP " + lowCreditCustomerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + mandatePath, lowCreditCustomerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(lowCreditMandateBody))
+                .andExpect(status().isCreated());
+
+        MvcResult lowHitl = mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-low-credit-req-1")
+                        .header("X-Agent-Mandate-ID", "mandate-low-credit-1")
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_loan_offer_accept",
+                                "counterpartyId", "bank-partner-1",
+                                "amountMinorUnits", "150000",
+                                "currency", "TRY",
+                                "termMonths", 12,
+                                "dryRun", false))))
+                .andExpect(status().isForbidden())
+                .andReturn();
+        String lowApprovalId = mapper.readTree(lowHitl.getResponse().getContentAsString())
+                .get("hitlApprovalId").asText();
+
+        String lowDecidePath = "/api/v1/lend/mcp/hitl-approvals/" + lowApprovalId + "/decide";
+        mockMvc.perform(post(lowDecidePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-low-self-app-1")
+                        .header("Authorization", "DPoP " + selfApproveBanker)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + lowDecidePath, selfApproveBanker))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approved\":true}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("HITL_DUAL_CONTROL_VIOLATION"));
+
+        mockMvc.perform(post(lowDecidePath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-low-cust-app-1")
+                        .header("Authorization", "DPoP " + lowCreditCustomerToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + lowDecidePath, lowCreditCustomerToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"approved\":true}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post(execPath)
+                        .header("X-FAPI-Interaction-ID", UUID.randomUUID().toString())
+                        .header("Idempotency-Key", "idem-low-exec-422-01")
+                        .header("X-Agent-Mandate-ID", "mandate-low-credit-1")
+                        .header("Authorization", "DPoP " + agentToken)
+                        .header("DPoP", mintEcDpop(EC_DPOP_KEY, "POST", BASE_URL + execPath, agentToken))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(mapper.writeValueAsString(Map.of(
+                                "toolName", "lend_loan_offer_accept",
+                                "counterpartyId", "bank-partner-1",
+                                "amountMinorUnits", "150000",
+                                "currency", "TRY",
+                                "termMonths", 12,
+                                "hitlApprovalId", lowApprovalId,
+                                "dryRun", false))))
+                .andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.code").value("INSUFFICIENT_CREDIT"));
+
+        // Direct fail-closed adapter checks when backing services are null or amount overflows Long.MAX_VALUE
+        InFamilyWalletLoanActionAdapter unconfiguredAdapter = new InFamilyWalletLoanActionAdapter(null, null);
+        LendAgentMandate dummyMandate = LendAgentMandate.issue(
+                "m-unconf-1", "a1", "c1", Currency.getInstance("TRY"),
+                BigInteger.TEN, BigInteger.TEN, BigInteger.TEN, BigInteger.TEN, 60L,
+                Set.of("cp1"), Set.of(LendToolOperation.WALLET_TRANSFER, LendToolOperation.LOAN_OFFER_ACCEPT_HITL),
+                FIXED_NOW.plusSeconds(3600), FIXED_NOW);
+        assertThatThrownBy(() -> unconfiguredAdapter.executeInFamilyAction(
+                dummyMandate,
+                LendToolOperation.WALLET_TRANSFER,
+                new LendMcpCommandsAndViews.ExecuteMcpToolRequest(
+                        "lend_wallet_transfer", "w-1", "cp1", "10", "TRY", null, null, null, false),
+                "idem-unconf-12345678",
+                TRACEPARENT))
+                .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> unconfiguredAdapter.executeInFamilyAction(
+                dummyMandate,
+                LendToolOperation.LOAN_OFFER_ACCEPT_HITL,
+                new LendMcpCommandsAndViews.ExecuteMcpToolRequest(
+                        "lend_loan_offer_accept", null, "cp1", "10", "TRY", null, 12, null, false),
+                "idem-unconf-12345679",
+                TRACEPARENT))
+                .isInstanceOf(IllegalStateException.class);
+        InFamilyWalletLoanActionAdapter walletOnlyAdapter = new InFamilyWalletLoanActionAdapter(walletLedgerService, null);
+        assertThatThrownBy(() -> walletOnlyAdapter.executeInFamilyAction(
+                dummyMandate,
+                LendToolOperation.WALLET_TRANSFER,
+                new LendMcpCommandsAndViews.ExecuteMcpToolRequest(
+                        "lend_wallet_transfer", "w-1", "cp1", "99999999999999999999999999", "TRY", null, null, null, false),
+                "idem-overflow-1234567",
+                TRACEPARENT))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        // Additional JWT/DPoP verifier negative checks & idempotency TTL cleanup
+        LendMcpAuthJwkRegistry tmpReg = new LendMcpAuthJwkRegistry(
+                webApplicationContext.getBeanProvider(RSAPublicKey.class),
+                webApplicationContext.getBeanProvider(ECPublicKey.class));
+        tmpReg.clear();
+        tmpReg.registerPublicKey(RSA_AUTH_KEY.toPublicJWK());
+        LendMcpJwtAndDpopVerifier v = new LendMcpJwtAndDpopVerifier(tmpReg, Clock.fixed(FIXED_NOW, ZoneOffset.UTC));
+        MockHttpServletRequest getReq = new MockHttpServletRequest("GET", "/api/v1/lend/mcp/tools");
+        getReq.setScheme("http");
+        getReq.setServerName("localhost");
+        getReq.setServerPort(80);
+
+        String validTok = mintRsaToken("agent-owner-01", List.of("AGENT"), EC_DPOP_KEY);
+        assertThatThrownBy(() -> v.verify(getReq, "Bearer " + validTok, "dpop"))
+                .hasMessageContaining("DPoP scheme");
+        assertThatThrownBy(() -> v.verify(getReq, "DPoP " + validTok, " "))
+                .hasMessageContaining("Missing DPoP");
+
+        SignedJWT expiredJwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(RSA_AUTH_KEY.getKeyID()).build(),
+                new JWTClaimsSet.Builder()
+                        .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                        .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
+                        .subject("a1")
+                        .expirationTime(Date.from(FIXED_NOW.minusSeconds(10)))
+                        .claim("roles", List.of("AGENT"))
+                        .claim("cnf", Map.of("jkt", EC_DPOP_KEY.computeThumbprint().toString()))
+                        .build());
+        expiredJwt.sign(new RSASSASigner(RSA_AUTH_KEY));
+        assertThatThrownBy(() -> v.verify(
+                getReq, "DPoP " + expiredJwt.serialize(),
+                mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + "/api/v1/lend/mcp/tools", expiredJwt.serialize())))
+                .hasMessageContaining("expired");
+
+        SignedJWT noCnfJwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(RSA_AUTH_KEY.getKeyID()).build(),
+                new JWTClaimsSet.Builder()
+                        .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                        .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
+                        .subject("a1")
+                        .expirationTime(Date.from(FIXED_NOW.plusSeconds(60)))
+                        .claim("roles", List.of("AGENT"))
+                        .build());
+        noCnfJwt.sign(new RSASSASigner(RSA_AUTH_KEY));
+        assertThatThrownBy(() -> v.verify(
+                getReq, "DPoP " + noCnfJwt.serialize(),
+                mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + "/api/v1/lend/mcp/tools", noCnfJwt.serialize())))
+                .hasMessageContaining("cnf.jkt");
+
+        SignedJWT missingJwkDpop = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.ES256).type(new JOSEObjectType("dpop+jwt")).build(),
+                new JWTClaimsSet.Builder().jwtID("j1").issueTime(Date.from(FIXED_NOW)).build());
+        missingJwkDpop.sign(new ECDSASigner(EC_DPOP_KEY));
+        assertThatThrownBy(() -> v.verify(getReq, "DPoP " + validTok, missingJwkDpop.serialize()))
+                .hasMessageContaining("public EC or RSA JWK");
+
+        SignedJWT noSubJwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(RSA_AUTH_KEY.getKeyID()).build(),
+                new JWTClaimsSet.Builder()
+                        .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                        .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
+                        .expirationTime(Date.from(FIXED_NOW.plusSeconds(60)))
+                        .claim("roles", List.of("AGENT"))
+                        .build());
+        noSubJwt.sign(new RSASSASigner(RSA_AUTH_KEY));
+        assertThatThrownBy(() -> v.verify(
+                getReq, "DPoP " + noSubJwt.serialize(),
+                mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + "/api/v1/lend/mcp/tools", noSubJwt.serialize())))
+                .hasMessageContaining("sub");
+
+        SignedJWT noRolesJwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(RSA_AUTH_KEY.getKeyID()).build(),
+                new JWTClaimsSet.Builder()
+                        .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                        .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
+                        .subject("a1")
+                        .expirationTime(Date.from(FIXED_NOW.plusSeconds(60)))
+                        .build());
+        noRolesJwt.sign(new RSASSASigner(RSA_AUTH_KEY));
+        assertThatThrownBy(() -> v.verify(
+                getReq, "DPoP " + noRolesJwt.serialize(),
+                mintEcDpop(EC_DPOP_KEY, "GET", BASE_URL + "/api/v1/lend/mcp/tools", noRolesJwt.serialize())))
+                .hasMessageContaining("roles");
+
+        SignedJWT wrongTypDpop = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.ES256).type(JOSEObjectType.JWT).jwk(EC_DPOP_KEY.toPublicJWK()).build(),
+                new JWTClaimsSet.Builder().jwtID("j2").issueTime(Date.from(FIXED_NOW)).build());
+        wrongTypDpop.sign(new ECDSASigner(EC_DPOP_KEY));
+        assertThatThrownBy(() -> v.verify(getReq, "DPoP " + validTok, wrongTypDpop.serialize()))
+                .hasMessageContaining("dpop+jwt");
+
+        SignedJWT oldIatDpop = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.ES256).type(new JOSEObjectType("dpop+jwt"))
+                        .jwk(EC_DPOP_KEY.toPublicJWK()).build(),
+                new JWTClaimsSet.Builder()
+                        .jwtID("j3")
+                        .issueTime(Date.from(FIXED_NOW.minusSeconds(600)))
+                        .claim("htm", "GET")
+                        .claim("htu", BASE_URL + "/api/v1/lend/mcp/tools")
+                        .build());
+        oldIatDpop.sign(new ECDSASigner(EC_DPOP_KEY));
+        assertThatThrownBy(() -> v.verify(getReq, "DPoP " + validTok, oldIatDpop.serialize()))
+                .hasMessageContaining("iat");
+
+        InMemoryLendMcpIdempotencyStore idemStore = new InMemoryLendMcpIdempotencyStore();
+        idemStore.saveSuccess("K:1", "hash-1", "ok", FIXED_NOW);
+        assertThat(idemStore.findActive("K:1", "hash-1", FIXED_NOW.plusSeconds(90000))).isEmpty();
+
+        assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
     }
 
     @Test
@@ -644,6 +1158,8 @@ class LendMcpControllerAndSecurityTest {
 
     private static String mintRsaToken(String subject, List<String> roles, ECKey dpopKey) throws Exception {
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
+                .issuer(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_ISSUER)
+                .audience(LendMcpJwtAndDpopVerifier.DEFAULT_EXPECTED_AUDIENCE)
                 .subject(subject)
                 .issueTime(Date.from(FIXED_NOW))
                 .expirationTime(Date.from(FIXED_NOW.plusSeconds(600)))
@@ -771,6 +1287,11 @@ class LendMcpControllerAndSecurityTest {
         }
 
         @Bean
+        JWK authRsaPublicJwk() {
+            return RSA_AUTH_KEY.toPublicJWK();
+        }
+
+        @Bean
         @SuppressWarnings("unchecked")
         KafkaTemplate<String, String> kafkaTemplate() {
             return mock(KafkaTemplate.class);
@@ -792,6 +1313,76 @@ class LendMcpControllerAndSecurityTest {
                     new InMemoryWalletIdempotencyStore(),
                     new InMemoryWalletMandatePolicy(),
                     clock);
+        }
+
+        @Bean
+        LoanManagementService loanManagementService() {
+            Map<LoanId, Loan> loans = new ConcurrentHashMap<>();
+            LoanRepository loanRepo = new LoanRepository() {
+                @Override
+                public Loan save(Loan loan) {
+                    loans.put(loan.getId(), loan);
+                    return loan;
+                }
+
+                @Override
+                public Optional<Loan> findById(LoanId loanId) {
+                    return Optional.ofNullable(loans.get(loanId));
+                }
+
+                @Override
+                public List<Loan> findByCustomerId(CustomerId customerId) {
+                    return loans.values().stream()
+                            .filter(l -> l.getCustomerId().equals(customerId)).toList();
+                }
+
+                @Override
+                public List<Loan> findByStatus(LoanStatus status) {
+                    return loans.values().stream()
+                            .filter(l -> l.getStatus() == status).toList();
+                }
+
+                @Override
+                public boolean existsById(LoanId loanId) {
+                    return loans.containsKey(loanId);
+                }
+
+                @Override
+                public void delete(Loan loan) {
+                    loans.remove(loan.getId());
+                }
+
+                @Override
+                public List<Loan> findOverdueLoans() {
+                    return List.of();
+                }
+            };
+            CustomerCreditService creditService = new CustomerCreditService() {
+                @Override
+                public boolean hasAvailableCredit(CustomerId customerId, Money amount) {
+                    return !"cust-low-credit".equals(customerId.getValue());
+                }
+
+                @Override
+                public boolean reserveCredit(CustomerId customerId, Money amount) {
+                    return hasAvailableCredit(customerId, amount);
+                }
+
+                @Override
+                public boolean releaseCredit(CustomerId customerId, Money amount) {
+                    return true;
+                }
+
+                @Override
+                public Money getAvailableCredit(CustomerId customerId) {
+                    return Money.of(new java.math.BigDecimal("100.00"), amountOrDefault());
+                }
+
+                private Currency amountOrDefault() {
+                    return Currency.getInstance("TRY");
+                }
+            };
+            return new LoanManagementService(loanRepo, creditService);
         }
     }
 }
