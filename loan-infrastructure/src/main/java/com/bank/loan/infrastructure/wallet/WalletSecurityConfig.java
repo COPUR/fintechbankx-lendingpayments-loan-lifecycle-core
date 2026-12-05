@@ -85,7 +85,12 @@ public class WalletSecurityConfig {
                 .csrf(AbstractHttpConfigurer::disable)
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/wallets/**").authenticated()
+                        .requestMatchers(
+                                "/api/v1/wallets/**",
+                                "/api/v1/cashback/**",
+                                "/api/v1/virtual-cards/**",
+                                "/api/v1/pos-payments/**")
+                        .authenticated()
                         .anyRequest().authenticated())
                 .exceptionHandling(ex -> ex
                         .authenticationEntryPoint(walletAuthenticationEntryPoint)

@@ -40,13 +40,13 @@ public class JwtWalletAccessTokenVerifier implements WalletAccessTokenVerifier {
         if (alg == null || "none".equalsIgnoreCase(alg)) {
             throw new WalletAuthenticationException("Unsupported or missing JWT alg");
         }
-
-        if (rsaPublicKey != null) {
-            if (!"RS256".equals(alg)) {
-                throw new WalletAuthenticationException("Access token alg must be RS256");
-            }
-            verifyRsaSignature(parts[0] + "." + parts[1], parts[2], rsaPublicKey);
+        if (rsaPublicKey == null) {
+            throw new WalletAuthenticationException("Access token verifier key not configured");
         }
+        if (!"RS256".equals(alg)) {
+            throw new WalletAuthenticationException("Access token alg must be RS256");
+        }
+        verifyRsaSignature(parts[0] + "." + parts[1], parts[2], rsaPublicKey);
 
         JsonNode claims = decodeJson(parts[1], "JWT claims");
         JsonNode expNode = claims.get("exp");
@@ -74,9 +74,7 @@ public class JwtWalletAccessTokenVerifier implements WalletAccessTokenVerifier {
         }
 
         return new WalletAccessTokenClaims(
-                subject,
-                Collections.unmodifiableSet(roles),
-                Optional.ofNullable(jkt));
+                subject, Collections.unmodifiableSet(new LinkedHashSet<>(roles)), Optional.ofNullable(jkt));
     }
 
     private static String extractToken(String header) {

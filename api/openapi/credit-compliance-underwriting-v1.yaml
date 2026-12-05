@@ -1,0 +1,784 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: Turkish Consumer-Credit Compliance & Cash-Flow Underwriting API
+  version: 1.0.0
+  summary: >-
+    In-family Turkish consumer-credit statutory tax/APR disclosure (LN-18) and
+    in-family wallet/repayment cash-flow underwriting (LN-20) inside the LEND bounded context.
+  description: >-
+    Implements LN-18 (BSMV, KKDF, effective APR disclosure, 14-day withdrawal notice pre-contract
+    form under Law No. 6502) and LN-20 (cash-flow underwriting strictly from in-family wallet ledger
+    and loan repayment history with fail-closed consent enforcement) inside svc-ln-loan-lifecycle.
+    Zero cross-family dependencies on OPF, EVPNC, or DEN. All commands require FAPI 2.0 Authorization
+    + DPoP proof, X-FAPI-Interaction-ID, W3C traceparent, and Idempotency-Key.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://api.corebanking.internal.example
+    description: Core Banking Loan / Wallet internal gateway
+tags:
+  - name: CreditCompliance
+    description: Turkish consumer-credit BSMV, KKDF, APR, and pre-contract disclosure (LN-18)
+  - name: CashFlowUnderwriting
+    description: Cash-flow underwriting using strictly in-family wallet and repayment history (LN-20)
+  - name: ComplianceOutbox
+    description: Transactional CloudEvents outbox inspection for compliance and underwriting events
+
+paths:
+  /api/v1/credit-compliance/disclosures:
+    post:
+      tags:
+        - CreditCompliance
+      summary: Compute and persist Turkish consumer-credit BSMV, KKDF, APR, and pre-contract disclosure (LN-18)
+      operationId: createPreContractDisclosure
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDisclosureRequest'
+      responses:
+        '201':
+          description: Pre-contract disclosure created and evt.ln.pre-contract-disclosed.v1 queued
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreContractDisclosureResponse'
+        '200':
+          description: Idempotent replay of existing pre-contract disclosure
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreContractDisclosureResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/credit-compliance/disclosures/{disclosureId}:
+    get:
+      tags:
+        - CreditCompliance
+      summary: Retrieve persisted pre-contract disclosure by ID
+      operationId: getPreContractDisclosure
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - name: disclosureId
+          in: path
+          required: true
+          description: Unique pre-contract disclosure identifier
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Pre-contract disclosure found
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PreContractDisclosureResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+
+  /api/v1/underwriting/cash-flow-assessments:
+    post:
+      tags:
+        - CashFlowUnderwriting
+      summary: Evaluate applicant cash-flow underwriting from in-family wallet and repayment history (LN-20)
+      operationId: evaluateCashFlowUnderwriting
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EvaluateCashFlowUnderwritingRequest'
+      responses:
+        '201':
+          description: Cash-flow underwriting assessment persisted and evt.rsk.risk.v1 queued
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CashFlowAssessmentResponse'
+        '200':
+          description: Idempotent replay of existing cash-flow assessment
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CashFlowAssessmentResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/underwriting/cash-flow-assessments/{assessmentId}:
+    get:
+      tags:
+        - CashFlowUnderwriting
+      summary: Retrieve persisted cash-flow underwriting assessment by ID
+      operationId: getCashFlowAssessment
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - name: assessmentId
+          in: path
+          required: true
+          description: Unique underwriting assessment identifier
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 64
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Cash-flow underwriting assessment found
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CashFlowAssessmentResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+
+  /api/v1/credit-compliance/outbox:
+    get:
+      tags:
+        - ComplianceOutbox
+      summary: List transactional outbox CloudEvents emitted for compliance and underwriting
+      operationId: listComplianceAndUnderwritingOutbox
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+      responses:
+        '200':
+          description: Outbox snapshot returned
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComplianceOutboxSnapshotResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: FAPI 2.0 RS256 OAuth 2.0 access token (DPoP cnf.jkt bound when present)
+    dpopAuth:
+      type: apiKey
+      in: header
+      name: DPoP
+      description: RFC 9449 DPoP proof JWT bound to HTTP method, target URI, and jti
+
+  parameters:
+    Authorization:
+      name: Authorization
+      in: header
+      required: true
+      description: DPoP or Bearer access token header
+      schema:
+        type: string
+        minLength: 10
+    DPoP:
+      name: DPoP
+      in: header
+      required: true
+      description: Signed RFC 9449 DPoP proof JWT
+      schema:
+        type: string
+        minLength: 10
+    InteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      description: FAPI 2.0 correlation UUID echoed in responses
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      name: traceparent
+      in: header
+      required: true
+      description: Non-zero W3C traceparent header
+      schema:
+        type: string
+        pattern: '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Client-generated idempotency key (24h replay window; 409 on payload mismatch)
+      schema:
+        type: string
+        pattern: '^[a-zA-Z0-9_-]{16,64}$'
+    AgentMandateId:
+      name: X-Agent-Mandate-ID
+      in: header
+      required: false
+      description: Optional delegated agent mandate identifier enforced server-side
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 64
+
+  headers:
+    InteractionId:
+      description: Echoed X-FAPI-Interaction-ID header
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      description: Echoed W3C traceparent header
+      schema:
+        type: string
+
+  responses:
+    ProblemBadRequest:
+      description: Invalid request syntax, missing header, or validation failure
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemUnauthorized:
+      description: Missing, expired, or invalid JWT or DPoP proof
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemForbidden:
+      description: Insufficient role, revoked mandate, or denied wallet-history consent
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemNotFound:
+      description: Requested disclosure or underwriting assessment not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemConflict:
+      description: Idempotency-Key reused with mismatched payload
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemUnprocessable:
+      description: Domain rule violation (invalid tax/rate bounds or unsupported currency)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+  schemas:
+    LoanPurposeCategory:
+      type: string
+      enum:
+        - CONSUMER_CASH
+        - SHOPPING_CREDIT
+        - HOUSING_EXEMPT
+    CreateDisclosureRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - customerRef
+        - loanPurpose
+        - principalMinor
+        - termMonths
+        - nominalMonthlyRateBps
+        - originationFeeMinor
+        - currency
+      properties:
+        customerRef:
+          type: string
+          minLength: 3
+          maxLength: 64
+        loanPurpose:
+          $ref: '#/components/schemas/LoanPurposeCategory'
+        principalMinor:
+          type: integer
+          format: int64
+          minimum: 100
+        termMonths:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 120
+        nominalMonthlyRateBps:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 5000
+        originationFeeMinor:
+          type: integer
+          format: int64
+          minimum: 0
+        currency:
+          type: string
+          enum:
+            - TRY
+        bsmvBpsOverride:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+          maximum: 10000
+        kkdfBpsOverride:
+          type: [integer, 'null']
+          format: int32
+          minimum: 0
+          maximum: 10000
+        kkdfAppliesToOriginationFee:
+          type: [boolean, 'null']
+    InstallmentTaxBreakdownView:
+      type: object
+      additionalProperties: false
+      required:
+        - installmentNumber
+        - principalMinor
+        - interestMinor
+        - bsmvMinor
+        - kkdfMinor
+        - totalInstallmentMinor
+        - remainingPrincipalMinor
+      properties:
+        installmentNumber:
+          type: integer
+          format: int32
+        principalMinor:
+          type: integer
+          format: int64
+        interestMinor:
+          type: integer
+          format: int64
+        bsmvMinor:
+          type: integer
+          format: int64
+        kkdfMinor:
+          type: integer
+          format: int64
+        totalInstallmentMinor:
+          type: integer
+          format: int64
+        remainingPrincipalMinor:
+          type: integer
+          format: int64
+    PreContractDisclosureResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - disclosureId
+        - customerRef
+        - loanPurpose
+        - currency
+        - principalMinor
+        - termMonths
+        - nominalMonthlyRateBps
+        - nominalAnnualRateBps
+        - effectiveAnnualPercentageRateBps
+        - bsmvBps
+        - kkdfBps
+        - totalInterestMinor
+        - totalBsmvMinor
+        - totalKkdfMinor
+        - originationFeeMinor
+        - originationFeeBsmvMinor
+        - totalTaxMinor
+        - totalRepaymentMinor
+        - firstInstallmentMinor
+        - withdrawalRightsDays
+        - statutoryReference
+        - counselVerificationItems
+        - schedule
+        - issuedAt
+        - validUntil
+      properties:
+        disclosureId:
+          type: string
+        customerRef:
+          type: string
+        loanPurpose:
+          $ref: '#/components/schemas/LoanPurposeCategory'
+        currency:
+          type: string
+        principalMinor:
+          type: integer
+          format: int64
+        termMonths:
+          type: integer
+          format: int32
+        nominalMonthlyRateBps:
+          type: integer
+          format: int32
+        nominalAnnualRateBps:
+          type: integer
+          format: int32
+        effectiveAnnualPercentageRateBps:
+          type: integer
+          format: int32
+        bsmvBps:
+          type: integer
+          format: int32
+        kkdfBps:
+          type: integer
+          format: int32
+        totalInterestMinor:
+          type: integer
+          format: int64
+        totalBsmvMinor:
+          type: integer
+          format: int64
+        totalKkdfMinor:
+          type: integer
+          format: int64
+        originationFeeMinor:
+          type: integer
+          format: int64
+        originationFeeBsmvMinor:
+          type: integer
+          format: int64
+        totalTaxMinor:
+          type: integer
+          format: int64
+        totalRepaymentMinor:
+          type: integer
+          format: int64
+        firstInstallmentMinor:
+          type: integer
+          format: int64
+        withdrawalRightsDays:
+          type: integer
+          format: int32
+        statutoryReference:
+          type: string
+        counselVerificationItems:
+          type: array
+          items:
+            type: string
+        schedule:
+          type: array
+          items:
+            $ref: '#/components/schemas/InstallmentTaxBreakdownView'
+        issuedAt:
+          type: string
+          format: date-time
+        validUntil:
+          type: string
+          format: date-time
+    EvaluateCashFlowUnderwritingRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - customerRef
+        - requestedPrincipalMinor
+        - termMonths
+        - nominalMonthlyRateBps
+        - currency
+        - lookbackDays
+        - walletHistoryConsentGranted
+      properties:
+        customerRef:
+          type: string
+          minLength: 3
+          maxLength: 64
+        requestedPrincipalMinor:
+          type: integer
+          format: int64
+          minimum: 100
+        termMonths:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 120
+        nominalMonthlyRateBps:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 5000
+        currency:
+          type: string
+          enum:
+            - TRY
+        lookbackDays:
+          type: integer
+          format: int32
+          minimum: 30
+          maximum: 365
+        walletHistoryConsentGranted:
+          type: boolean
+        consentId:
+          type: [string, 'null']
+          maxLength: 64
+    ScoreBand:
+      type: string
+      enum:
+        - PRIME
+        - NEAR_PRIME
+        - THIN_FILE_ELIGIBLE
+        - HIGH_RISK
+        - INSUFFICIENT_DATA
+    UnderwritingDecision:
+      type: string
+      enum:
+        - APPROVED
+        - MANUAL_REVIEW
+        - DECLINED
+    CashFlowAssessmentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - assessmentId
+        - customerRef
+        - currency
+        - requestedPrincipalMinor
+        - termMonths
+        - lookbackDays
+        - walletHistoryConsentGranted
+        - cashFlowScore
+        - scoreBand
+        - decision
+        - maxEligibleMonthlyInstallmentMinor
+        - recommendedMaxPrincipalMinor
+        - inflowMinor
+        - outflowMinor
+        - refundMinor
+        - netMonthlyCashFlowMinor
+        - existingActivePrincipalMinor
+        - overdueInstallmentCount
+        - onTimeRepaymentRatioBps
+        - reasonCodes
+        - evaluatedAt
+      properties:
+        assessmentId:
+          type: string
+        customerRef:
+          type: string
+        currency:
+          type: string
+        requestedPrincipalMinor:
+          type: integer
+          format: int64
+        termMonths:
+          type: integer
+          format: int32
+        lookbackDays:
+          type: integer
+          format: int32
+        walletHistoryConsentGranted:
+          type: boolean
+        consentId:
+          type: [string, 'null']
+        mandateId:
+          type: [string, 'null']
+        cashFlowScore:
+          type: integer
+          format: int32
+        scoreBand:
+          $ref: '#/components/schemas/ScoreBand'
+        decision:
+          $ref: '#/components/schemas/UnderwritingDecision'
+        maxEligibleMonthlyInstallmentMinor:
+          type: integer
+          format: int64
+        recommendedMaxPrincipalMinor:
+          type: integer
+          format: int64
+        inflowMinor:
+          type: integer
+          format: int64
+        outflowMinor:
+          type: integer
+          format: int64
+        refundMinor:
+          type: integer
+          format: int64
+        netMonthlyCashFlowMinor:
+          type: integer
+          format: int64
+        existingActivePrincipalMinor:
+          type: integer
+          format: int64
+        overdueInstallmentCount:
+          type: integer
+          format: int32
+        onTimeRepaymentRatioBps:
+          type: integer
+          format: int32
+        reasonCodes:
+          type: array
+          items:
+            type: string
+        evaluatedAt:
+          type: string
+          format: date-time
+    ComplianceOutboxRecordView:
+      type: object
+      additionalProperties: false
+      required:
+        - ceId
+        - ceType
+        - ceSource
+        - ceTime
+        - partitionKey
+        - traceparent
+        - dataclass
+        - tenantId
+        - payloadJson
+      properties:
+        ceId:
+          type: string
+        ceType:
+          type: string
+        ceSource:
+          type: string
+        ceTime:
+          type: string
+          format: date-time
+        partitionKey:
+          type: string
+        traceparent:
+          type: string
+        mandateId:
+          type: [string, 'null']
+        dataclass:
+          type: string
+        tenantId:
+          type: string
+        payloadJson:
+          type: string
+    ComplianceOutboxSnapshotResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - events
+      properties:
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/ComplianceOutboxRecordView'
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
+        instance:
+          type: [string, 'null']
+        interactionId:
+          type: [string, 'null']
+        traceparent:
+          type: [string, 'null']

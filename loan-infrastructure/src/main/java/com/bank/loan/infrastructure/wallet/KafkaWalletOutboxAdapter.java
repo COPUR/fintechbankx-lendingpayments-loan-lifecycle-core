@@ -11,6 +11,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 @Component
 public class KafkaWalletOutboxAdapter implements WalletOutboxPort {
@@ -24,8 +27,8 @@ public class KafkaWalletOutboxAdapter implements WalletOutboxPort {
 
     @Override
     public void enqueue(WalletOutboxMessage message) {
-        outbox.add(message);
         if (kafkaTemplate == null) {
+            outbox.add(message);
             return;
         }
         ProducerRecord<String, String> record = new ProducerRecord<>(
@@ -42,7 +45,18 @@ public class KafkaWalletOutboxAdapter implements WalletOutboxPort {
         if (message.mandateId() != null && !message.mandateId().isBlank()) {
             addHeader(record, "mandateid", message.mandateId());
         }
-        kafkaTemplate.send(record);
+        try {
+            var future = kafkaTemplate.send(record);
+            if (future != null) {
+                future.get(5L, TimeUnit.SECONDS);
+            }
+            outbox.add(message);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while awaiting Kafka broker ACK", ex);
+        } catch (ExecutionException | TimeoutException ex) {
+            throw new IllegalStateException("Kafka broker ACK failed for outbox event " + message.ceId(), ex);
+        }
     }
 
     public List<WalletOutboxMessage> snapshot() {

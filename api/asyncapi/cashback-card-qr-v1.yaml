@@ -1,0 +1,304 @@
+asyncapi: 3.0.0
+id: urn:fintechbankx:lending:cashback-card-qr:v1
+info:
+  title: Core Banking Cashback, Virtual Card & POS QR Events
+  version: 1.0.0
+  description: >-
+    Transactional outbox CloudEvents emitted for cashback earn/clawback (LN-15) and
+    virtual card / EMV / TR-QR POS lifecycle (LN-16) inside Core Banking Loan / Wallet (t65u).
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+defaultContentType: application/json
+
+channels:
+  rewardEarned:
+    address: evt.wallet.reward-earned.v1
+    messages:
+      rewardEarnedEvent:
+        $ref: '#/components/messages/RewardEarnedEvent'
+  rewardClawedBack:
+    address: evt.wallet.reward-clawed-back.v1
+    messages:
+      rewardClawedBackEvent:
+        $ref: '#/components/messages/RewardClawedBackEvent'
+  virtualCardIssued:
+    address: evt.card.issued.v1
+    messages:
+      virtualCardIssuedEvent:
+        $ref: '#/components/messages/VirtualCardIssuedEvent'
+  virtualCardFrozen:
+    address: evt.card.frozen.v1
+    messages:
+      virtualCardFrozenEvent:
+        $ref: '#/components/messages/VirtualCardFrozenEvent'
+  posTransactionAuthorised:
+    address: evt.card.pos-authorised.v1
+    messages:
+      posTransactionAuthorisedEvent:
+        $ref: '#/components/messages/PosTransactionAuthorisedEvent'
+  posTransactionCaptured:
+    address: evt.card.pos-captured.v1
+    messages:
+      posTransactionCapturedEvent:
+        $ref: '#/components/messages/PosTransactionCapturedEvent'
+  posSettlementCompensated:
+    address: evt.card.pos-settlement-compensated.v1
+    messages:
+      posSettlementCompensatedEvent:
+        $ref: '#/components/messages/PosSettlementCompensatedEvent'
+
+operations:
+  publishRewardEarned:
+    action: send
+    channel:
+      $ref: '#/channels/rewardEarned'
+  publishRewardClawedBack:
+    action: send
+    channel:
+      $ref: '#/channels/rewardClawedBack'
+  publishVirtualCardIssued:
+    action: send
+    channel:
+      $ref: '#/channels/virtualCardIssued'
+  publishVirtualCardFrozen:
+    action: send
+    channel:
+      $ref: '#/channels/virtualCardFrozen'
+  publishPosAuthorised:
+    action: send
+    channel:
+      $ref: '#/channels/posTransactionAuthorised'
+  publishPosCaptured:
+    action: send
+    channel:
+      $ref: '#/channels/posTransactionCaptured'
+  publishPosCompensated:
+    action: send
+    channel:
+      $ref: '#/channels/posSettlementCompensated'
+
+components:
+  messages:
+    RewardEarnedEvent:
+      name: RewardEarnedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/RewardEarnedPayload'
+    RewardClawedBackEvent:
+      name: RewardClawedBackEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/RewardClawedBackPayload'
+    VirtualCardIssuedEvent:
+      name: VirtualCardIssuedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/VirtualCardIssuedPayload'
+    VirtualCardFrozenEvent:
+      name: VirtualCardFrozenEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/VirtualCardFrozenPayload'
+    PosTransactionAuthorisedEvent:
+      name: PosTransactionAuthorisedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/PosTransactionAuthorisedPayload'
+    PosTransactionCapturedEvent:
+      name: PosTransactionCapturedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/PosTransactionCapturedPayload'
+    PosSettlementCompensatedEvent:
+      name: PosSettlementCompensatedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/PosSettlementCompensatedPayload'
+
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required: [ce_id, ce_type, ce_source, ce_time, traceparent]
+      properties:
+        ce_id:
+          type: string
+        ce_type:
+          type: string
+        ce_source:
+          type: string
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+          pattern: '^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$'
+        mandateid:
+          type: string
+
+    RewardEarnedPayload:
+      type: object
+      additionalProperties: false
+      required: [walletId, campaignId, purchaseOrderId, rewardTxId, rewardMinorUnits, balanceAfterMinorUnits, currency, rateBps]
+      properties:
+        walletId:
+          type: string
+        campaignId:
+          type: string
+        purchaseOrderId:
+          type: string
+        rewardTxId:
+          type: string
+        rewardMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        rateBps:
+          type: integer
+
+    RewardClawedBackPayload:
+      type: object
+      additionalProperties: false
+      required: [walletId, campaignId, purchaseOrderId, rewardTxId, clawbackMinorUnits, balanceAfterMinorUnits, currency, reason, shortfallReceivableMinorUnits]
+      properties:
+        walletId:
+          type: string
+        campaignId:
+          type: string
+        purchaseOrderId:
+          type: string
+        rewardTxId:
+          type: string
+        clawbackMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        reason:
+          type: string
+        shortfallReceivableMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
+
+    VirtualCardIssuedPayload:
+      type: object
+      additionalProperties: false
+      required: [cardId, walletId, customerRef, tokenizedPanHash, maskedPan, currency, perTxLimitMinorUnits, dailyLimitMinorUnits]
+      properties:
+        cardId:
+          type: string
+        walletId:
+          type: string
+        customerRef:
+          type: string
+        tokenizedPanHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        maskedPan:
+          type: string
+        currency:
+          type: string
+        perTxLimitMinorUnits:
+          type: integer
+          format: int64
+        dailyLimitMinorUnits:
+          type: integer
+          format: int64
+
+    VirtualCardFrozenPayload:
+      type: object
+      additionalProperties: false
+      required: [cardId, walletId, reason]
+      properties:
+        cardId:
+          type: string
+        walletId:
+          type: string
+        reason:
+          type: string
+
+    PosTransactionAuthorisedPayload:
+      type: object
+      additionalProperties: false
+      required: [txId, cardId, walletId, merchantId, terminalId, mcc, rail, amountMinorUnits, currency]
+      properties:
+        txId:
+          type: string
+        cardId:
+          type: string
+        walletId:
+          type: string
+        merchantId:
+          type: string
+        terminalId:
+          type: string
+        mcc:
+          type: string
+        rail:
+          type: string
+          enum: [EMV_CARD, TR_QR]
+        amountMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+
+    PosTransactionCapturedPayload:
+      type: object
+      additionalProperties: false
+      required: [txId, cardId, walletId, walletTxId, capturedMinorUnits, balanceAfterMinorUnits, currency, settlementRef]
+      properties:
+        txId:
+          type: string
+        cardId:
+          type: string
+        walletId:
+          type: string
+        walletTxId:
+          type: string
+        capturedMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        settlementRef:
+          type: string
+
+    PosSettlementCompensatedPayload:
+      type: object
+      additionalProperties: false
+      required: [txId, cardId, walletId, releasedMinorUnits, currency, reason]
+      properties:
+        txId:
+          type: string
+        cardId:
+          type: string
+        walletId:
+          type: string
+        releasedMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        reason:
+          type: string
