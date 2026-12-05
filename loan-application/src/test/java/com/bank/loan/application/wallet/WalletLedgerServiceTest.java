@@ -5,6 +5,8 @@ import com.bank.loan.domain.wallet.TopUpRail;
 import com.bank.loan.domain.wallet.WalletAccount;
 import com.bank.loan.domain.wallet.WalletId;
 import com.bank.loan.domain.wallet.WalletRepository;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -49,7 +51,7 @@ class WalletLedgerServiceTest {
     }
 
     @Test
-    void executesFullWalletJourneyWithIdempotencyAndCloudEventsOutbox() {
+    void executesFullWalletJourneyWithIdempotencyAndCloudEventsOutbox() throws Exception {
         WalletView opened = service.openWallet(
                 new OpenWalletCommand("CUST-APP-01", KycLevel.VERIFIED, "TRY"),
                 "idem-open-00000001",
@@ -106,6 +108,34 @@ class WalletLedgerServiceTest {
             assertThat(msg.traceparent()).isEqualTo(TRACEPARENT);
             assertThat(msg.mandateId()).isEqualTo("MND-001");
         });
+
+        ObjectMapper mapper = new ObjectMapper();
+        JsonNode openedPayload = mapper.readTree(outbox.messages.get(0).payloadJson());
+        assertThat(openedPayload.get("status").asText()).isEqualTo("ACTIVE");
+        assertThat(openedPayload.get("walletId").asText()).isEqualTo(opened.walletId());
+        assertThat(openedPayload.get("customerRef").asText()).isEqualTo("CUST-APP-01");
+        assertThat(openedPayload.get("kycLevel").asText()).isEqualTo("VERIFIED");
+        assertThat(openedPayload.get("currency").asText()).isEqualTo("TRY");
+
+        JsonNode topUpPayload = mapper.readTree(outbox.messages.get(1).payloadJson());
+        assertThat(topUpPayload.get("referenceId").asText()).isEqualTo("eft-1001");
+        assertThat(topUpPayload.get("rail").asText()).isEqualTo("BANK_TRANSFER");
+        assertThat(topUpPayload.get("amountMinorUnits").asLong()).isEqualTo(40_000L);
+        assertThat(topUpPayload.get("balanceAfterMinorUnits").asLong()).isEqualTo(40_000L);
+
+        JsonNode debitedPayload = mapper.readTree(outbox.messages.get(2).payloadJson());
+        assertThat(debitedPayload.has("orderTotalMinorUnits")).isFalse();
+        assertThat(debitedPayload.get("walletDebitedMinorUnits").asLong()).isEqualTo(40_000L);
+        assertThat(debitedPayload.get("cardFallbackMinorUnits").asLong()).isEqualTo(25_000L);
+        assertThat(debitedPayload.get("shoppingCreditMinorUnits").asLong()).isZero();
+        assertThat(debitedPayload.get("balanceAfterMinorUnits").asLong()).isZero();
+
+        JsonNode refundedPayload = mapper.readTree(outbox.messages.get(3).payloadJson());
+        assertThat(refundedPayload.get("referenceId").asText()).isEqualTo("ORD-500");
+        assertThat(refundedPayload.get("rail").asText()).isEqualTo("REFUND");
+        assertThat(refundedPayload.has("originalOrderId")).isFalse();
+        assertThat(refundedPayload.get("amountMinorUnits").asLong()).isEqualTo(15_000L);
+        assertThat(refundedPayload.get("balanceAfterMinorUnits").asLong()).isEqualTo(15_000L);
     }
 
     @Test

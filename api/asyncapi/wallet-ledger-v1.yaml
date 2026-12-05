@@ -116,6 +116,7 @@ components:
 
     WalletOpenedPayload:
       type: object
+      additionalProperties: false
       required: [walletId, customerRef, kycLevel, currency, status]
       properties:
         walletId:
@@ -134,6 +135,7 @@ components:
 
     WalletBalanceChangePayload:
       type: object
+      additionalProperties: false
       required: [walletId, transactionId, amountMinorUnits, balanceAfterMinorUnits, currency, referenceId]
       properties:
         walletId:
@@ -157,6 +159,7 @@ components:
 
     WalletDebitedPayload:
       type: object
+      additionalProperties: false
       required: [walletId, orderId, walletDebitedMinorUnits, cardFallbackMinorUnits, shoppingCreditMinorUnits, balanceAfterMinorUnits, currency]
       properties:
         walletId:
@@ -180,6 +183,7 @@ components:
 
     WalletCreditFailedPayload:
       type: object
+      additionalProperties: false
       required: [walletId, referenceId, reasonCode]
       properties:
         walletId:

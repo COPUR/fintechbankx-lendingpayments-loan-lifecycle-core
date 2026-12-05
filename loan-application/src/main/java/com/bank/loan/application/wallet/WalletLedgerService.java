@@ -7,6 +7,8 @@ import com.bank.loan.domain.wallet.WalletLedgerEntry;
 import com.bank.loan.domain.wallet.WalletRepository;
 import com.bank.shared.kernel.domain.CustomerId;
 import com.bank.shared.kernel.domain.DomainEvent;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,14 +26,16 @@ import java.util.regex.Pattern;
 public class WalletLedgerService {
 
     private static final String CE_SOURCE = "urn:bank:svc-ln-loan-lifecycle:wallet";
-    private static final String DEFAULT_TRACEPARENT = "00-00000000000000000000000000000000-0000000000000001-01";
     private static final Pattern IDEMPOTENCY_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{16,64}$");
+    private static final Pattern TRACEPARENT_PATTERN =
+            Pattern.compile("^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$");
 
     private final WalletRepository walletRepository;
     private final WalletOutboxPort outboxPort;
     private final WalletIdempotencyPort idempotencyPort;
     private final WalletMandatePort mandatePort;
     private final Clock clock;
+    private final ObjectMapper objectMapper;
 
     @Autowired
     public WalletLedgerService(
@@ -39,7 +43,7 @@ public class WalletLedgerService {
             WalletOutboxPort outboxPort,
             WalletIdempotencyPort idempotencyPort,
             WalletMandatePort mandatePort) {
-        this(walletRepository, outboxPort, idempotencyPort, mandatePort, Clock.systemUTC());
+        this(walletRepository, outboxPort, idempotencyPort, mandatePort, Clock.systemUTC(), new ObjectMapper());
     }
 
     public WalletLedgerService(
@@ -48,11 +52,22 @@ public class WalletLedgerService {
             WalletIdempotencyPort idempotencyPort,
             WalletMandatePort mandatePort,
             Clock clock) {
+        this(walletRepository, outboxPort, idempotencyPort, mandatePort, clock, new ObjectMapper());
+    }
+
+    public WalletLedgerService(
+            WalletRepository walletRepository,
+            WalletOutboxPort outboxPort,
+            WalletIdempotencyPort idempotencyPort,
+            WalletMandatePort mandatePort,
+            Clock clock,
+            ObjectMapper objectMapper) {
         this.walletRepository = Objects.requireNonNull(walletRepository, "walletRepository must not be null");
         this.outboxPort = Objects.requireNonNull(outboxPort, "outboxPort must not be null");
         this.idempotencyPort = Objects.requireNonNull(idempotencyPort, "idempotencyPort must not be null");
         this.mandatePort = Objects.requireNonNull(mandatePort, "mandatePort must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
+        this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
     }
 
     public WalletView openWallet(
@@ -62,6 +77,7 @@ public class WalletLedgerService {
             String mandateId) {
         Objects.requireNonNull(cmd, "OpenWalletCommand must not be null");
         requireValidIdempotencyKey(idempotencyKey);
+        String validTraceparent = requireValidTraceparent(traceparent);
         String requestHash = idempotencyPort.hashPayload(
                 "OPEN|" + cmd.customerRef() + "|" + cmd.kycLevel() + "|" + cmd.currency());
         Optional<WalletView> replay = idempotencyPort.findReplay(idempotencyKey, requestHash, WalletView.class);
@@ -81,13 +97,13 @@ public class WalletLedgerService {
                 now);
         walletRepository.save(wallet);
 
-        String payload = String.format(
-                "{\"walletId\":\"%s\",\"customerRef\":\"%s\",\"kycLevel\":\"%s\",\"currency\":\"%s\"}",
-                escapeJson(walletId.getValue()),
-                escapeJson(wallet.getCustomerId().getValue()),
+        String payload = serializePayload(new WalletOpenedOutboxPayload(
+                walletId.getValue(),
+                wallet.getCustomerId().getValue(),
                 wallet.getKycLevel().name(),
-                wallet.getCurrency().getCurrencyCode());
-        publishEvents(wallet, traceparent, mandateId, payload);
+                wallet.getCurrency().getCurrencyCode(),
+                wallet.getStatus().name()));
+        publishEvents(wallet, validTraceparent, mandateId, payload);
 
         WalletView view = toWalletView(wallet);
         idempotencyPort.save(idempotencyKey, requestHash, view);
@@ -108,6 +124,7 @@ public class WalletLedgerService {
             String mandateId) {
         Objects.requireNonNull(cmd, "TopUpWalletCommand must not be null");
         requireValidIdempotencyKey(idempotencyKey);
+        String validTraceparent = requireValidTraceparent(traceparent);
         String requestHash = idempotencyPort.hashPayload(
                 "TOPUP|" + walletId + "|" + cmd.amountMinorUnits() + "|" + cmd.currency()
                         + "|" + cmd.rail() + "|" + cmd.railReference());
@@ -128,15 +145,15 @@ public class WalletLedgerService {
                 now);
         walletRepository.save(wallet);
 
-        String payload = String.format(
-                "{\"walletId\":\"%s\",\"transactionId\":\"%s\",\"amountMinorUnits\":%d,\"balanceAfterMinorUnits\":%d,\"currency\":\"%s\",\"rail\":\"%s\"}",
-                escapeJson(walletId),
-                escapeJson(entry.transactionId()),
+        String payload = serializePayload(new WalletBalanceChangeOutboxPayload(
+                walletId,
+                entry.transactionId(),
                 entry.amountMinorUnits(),
                 entry.balanceAfterMinorUnits(),
                 entry.currency().getCurrencyCode(),
-                entry.rail());
-        String outboxEventId = publishEvents(wallet, traceparent, mandateId, payload);
+                entry.referenceId(),
+                entry.rail()));
+        String outboxEventId = publishEvents(wallet, validTraceparent, mandateId, payload);
 
         WalletTxView view = new WalletTxView(
                 walletId,
@@ -159,6 +176,7 @@ public class WalletLedgerService {
             String mandateId) {
         Objects.requireNonNull(cmd, "CheckoutSplitTenderCommand must not be null");
         requireValidIdempotencyKey(idempotencyKey);
+        String validTraceparent = requireValidTraceparent(traceparent);
         String requestHash = idempotencyPort.hashPayload(
                 "PAY|" + walletId + "|" + cmd.orderId() + "|" + cmd.orderTotalMinorUnits()
                         + "|" + cmd.currency() + "|" + cmd.maxCardFallbackMinorUnits()
@@ -181,17 +199,15 @@ public class WalletLedgerService {
                 now);
         walletRepository.save(wallet);
 
-        String payload = String.format(
-                "{\"walletId\":\"%s\",\"orderId\":\"%s\",\"orderTotalMinorUnits\":%d,\"walletDebitedMinorUnits\":%d,\"cardFallbackMinorUnits\":%d,\"shoppingCreditMinorUnits\":%d,\"balanceAfterMinorUnits\":%d,\"currency\":\"%s\"}",
-                escapeJson(walletId),
-                escapeJson(allocation.orderId()),
-                allocation.orderTotalMinorUnits(),
+        String payload = serializePayload(new WalletDebitedOutboxPayload(
+                walletId,
+                allocation.orderId(),
                 allocation.walletDebitedMinorUnits(),
                 allocation.cardFallbackMinorUnits(),
                 allocation.shoppingCreditMinorUnits(),
                 wallet.getBalanceMinorUnits(),
-                allocation.currency().getCurrencyCode());
-        String outboxEventId = publishEvents(wallet, traceparent, mandateId, payload);
+                allocation.currency().getCurrencyCode()));
+        String outboxEventId = publishEvents(wallet, validTraceparent, mandateId, payload);
 
         SplitTenderView view = new SplitTenderView(
                 walletId,
@@ -216,6 +232,7 @@ public class WalletLedgerService {
             String mandateId) {
         Objects.requireNonNull(cmd, "RefundWalletCommand must not be null");
         requireValidIdempotencyKey(idempotencyKey);
+        String validTraceparent = requireValidTraceparent(traceparent);
         String requestHash = idempotencyPort.hashPayload(
                 "REFUND|" + walletId + "|" + cmd.originalOrderId() + "|" + cmd.refundAmountMinorUnits()
                         + "|" + cmd.currency() + "|" + cmd.reason());
@@ -236,15 +253,15 @@ public class WalletLedgerService {
                 now);
         walletRepository.save(wallet);
 
-        String payload = String.format(
-                "{\"walletId\":\"%s\",\"transactionId\":\"%s\",\"originalOrderId\":\"%s\",\"amountMinorUnits\":%d,\"balanceAfterMinorUnits\":%d,\"currency\":\"%s\"}",
-                escapeJson(walletId),
-                escapeJson(entry.transactionId()),
-                escapeJson(cmd.originalOrderId()),
+        String payload = serializePayload(new WalletBalanceChangeOutboxPayload(
+                walletId,
+                entry.transactionId(),
                 entry.amountMinorUnits(),
                 entry.balanceAfterMinorUnits(),
-                entry.currency().getCurrencyCode());
-        String outboxEventId = publishEvents(wallet, traceparent, mandateId, payload);
+                entry.currency().getCurrencyCode(),
+                entry.referenceId(),
+                "REFUND"));
+        String outboxEventId = publishEvents(wallet, validTraceparent, mandateId, payload);
 
         WalletTxView view = new WalletTxView(
                 walletId,
@@ -268,7 +285,6 @@ public class WalletLedgerService {
     }
 
     private String publishEvents(WalletAccount wallet, String traceparent, String mandateId, String payloadJson) {
-        String normalizedTraceparent = (traceparent == null || traceparent.isBlank()) ? DEFAULT_TRACEPARENT : traceparent;
         List<DomainEvent> events = wallet.getDomainEvents();
         String lastEventId = null;
         for (DomainEvent event : events) {
@@ -278,13 +294,21 @@ public class WalletLedgerService {
                     event.getEventType(),
                     CE_SOURCE,
                     event.getOccurredOn(),
-                    normalizedTraceparent,
+                    traceparent,
                     mandateId,
                     wallet.getId().getValue(),
                     payloadJson));
         }
         wallet.clearDomainEvents();
         return lastEventId;
+    }
+
+    private String serializePayload(Object payload) {
+        try {
+            return objectMapper.writeValueAsString(payload);
+        } catch (JsonProcessingException ex) {
+            throw new IllegalStateException("Failed to serialize wallet outbox payload", ex);
+        }
     }
 
     private static WalletView toWalletView(WalletAccount wallet) {
@@ -305,6 +329,14 @@ public class WalletLedgerService {
         }
     }
 
+    private static String requireValidTraceparent(String traceparent) {
+        if (traceparent == null || !TRACEPARENT_PATTERN.matcher(traceparent).matches()) {
+            throw new IllegalArgumentException(
+                    "traceparent must match W3C pattern ^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$");
+        }
+        return traceparent;
+    }
+
     private static Currency parseCurrency(String currencyCode) {
         if (currencyCode == null || currencyCode.isBlank()) {
             throw new IllegalArgumentException("Currency code must not be blank");
@@ -312,7 +344,31 @@ public class WalletLedgerService {
         return Currency.getInstance(currencyCode.trim().toUpperCase());
     }
 
-    private static String escapeJson(String value) {
-        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
-    }
+    private record WalletOpenedOutboxPayload(
+            String walletId,
+            String customerRef,
+            String kycLevel,
+            String currency,
+            String status
+    ) {}
+
+    private record WalletBalanceChangeOutboxPayload(
+            String walletId,
+            String transactionId,
+            long amountMinorUnits,
+            long balanceAfterMinorUnits,
+            String currency,
+            String referenceId,
+            String rail
+    ) {}
+
+    private record WalletDebitedOutboxPayload(
+            String walletId,
+            String orderId,
+            long walletDebitedMinorUnits,
+            long cardFallbackMinorUnits,
+            long shoppingCreditMinorUnits,
+            long balanceAfterMinorUnits,
+            String currency
+    ) {}
 }
