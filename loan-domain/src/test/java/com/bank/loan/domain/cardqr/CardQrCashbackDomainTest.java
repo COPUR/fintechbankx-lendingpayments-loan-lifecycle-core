@@ -46,6 +46,25 @@ class CardQrCashbackDomainTest {
         assertThatThrownBy(() -> wallet.clawbackCashback(
                 "CAMP-EV-2026", "ORD-CB-1", 7_000L, TRY_CCY, "Over balance", NOW.plusSeconds(15)))
                 .isInstanceOf(IllegalStateException.class);
+
+        // BigInteger intermediate math prevents Long.MAX_VALUE multiplication overflow while preserving cap
+        CashbackCampaignPolicy.CashbackCalculation hugePurchase =
+                policy.calculate(CashbackCategory.EV_MARKETPLACE, Long.MAX_VALUE);
+        assertThat(hugePurchase.rewardMinorUnits()).isEqualTo(50_000L);
+
+        // Post-spend cashback shortfall records receivable without negative balance and offsets future top-ups
+        wallet.debitForPosSettlement("TX-SPEND-ALL", 6_000L, TRY_CCY, "MERCH-1", "EMV_CARD", NOW.plusSeconds(20));
+        assertThat(wallet.getBalanceMinorUnits()).isZero();
+        WalletAccount.CashbackClawbackResult shortfall = wallet.clawbackCashbackWithShortfall(
+                "CAMP-EV-2026", "ORD-CB-1", 4_000L, TRY_CCY, "Post-spend return", NOW.plusSeconds(25));
+        assertThat(shortfall.debitedMinorUnits()).isZero();
+        assertThat(shortfall.shortfallReceivableMinorUnits()).isEqualTo(4_000L);
+        assertThat(wallet.getBalanceMinorUnits()).isZero();
+        assertThat(wallet.getCashbackClawbackReceivableMinorUnits()).isEqualTo(4_000L);
+
+        wallet.topUp(10_000L, TRY_CCY, com.bank.loan.domain.wallet.TopUpRail.CARD, "topup-offset", NOW.plusSeconds(30));
+        assertThat(wallet.getBalanceMinorUnits()).isEqualTo(6_000L);
+        assertThat(wallet.getCashbackClawbackReceivableMinorUnits()).isZero();
     }
 
     @Test
@@ -76,8 +95,17 @@ class CardQrCashbackDomainTest {
                 .hasMessageContaining("daily");
 
         // Next UTC day resets daily spent cap cleanly
-        card.authorizePosSpend(40_000L, TRY_CCY, Instant.parse("2026-12-06T01:00:00Z"));
+        Instant nextDay = Instant.parse("2026-12-06T01:00:00Z");
+        card.authorizePosSpend(40_000L, TRY_CCY, nextDay);
         assertThat(card.getDailySpentMinorUnits()).isEqualTo(40_000L);
+
+        // Releasing a stale Day-1 hold on Day-2 must NOT corrupt Day-2's spent total
+        card.releaseDailyHold(25_000L, NOW.plusSeconds(60), nextDay.plusSeconds(30));
+        assertThat(card.getDailySpentMinorUnits()).isEqualTo(40_000L);
+
+        // Releasing a same-day (Day-2) hold decrements Day-2's spent total cleanly
+        card.releaseDailyHold(10_000L, nextDay, nextDay.plusSeconds(40));
+        assertThat(card.getDailySpentMinorUnits()).isEqualTo(30_000L);
 
         card.freeze("Suspicious terminal probe", Instant.parse("2026-12-06T01:05:00Z"));
         assertThat(card.getStatus()).isEqualTo(VirtualCardStatus.FROZEN);
@@ -92,6 +120,8 @@ class CardQrCashbackDomainTest {
                 WalletId.generate(), CustomerId.of("CUST-POS-1"), KycLevel.VERIFIED, TRY_CCY, NOW);
         wallet.topUp(30_000L, TRY_CCY, com.bank.loan.domain.wallet.TopUpRail.CARD, "ref-1", NOW);
 
+        String trQrBase = "00020101021226140012TR.COM.BKM520454115802TR6304";
+        String validTrQr = trQrBase + PosTransaction.computeEmvCrc16(trQrBase);
         PosTransaction trQr = PosTransaction.authorize(
                 "CRD-1",
                 wallet.getId().getValue(),
@@ -99,12 +129,39 @@ class CardQrCashbackDomainTest {
                 "TERM-POS-01",
                 "5411",
                 PosRail.TR_QR,
-                "00020101021226320012TR.COM.BKM520454115802TR",
+                validTrQr,
                 25_000L,
                 TRY_CCY,
                 NOW);
         assertThat(trQr.getStatus()).isEqualTo(PosTransactionStatus.AUTHORIZED);
 
+        // Corrupted Tag 63 CRC, truncated TLV, and TR.COM.BKM outside tags 26..51 are rejected
+        String badCrcQr = trQrBase + "0000";
+        assertThatThrownBy(() -> PosTransaction.authorize(
+                "CRD-1",
+                wallet.getId().getValue(),
+                "MERCH-TR-01",
+                "TERM-POS-01",
+                "5411",
+                PosRail.TR_QR,
+                badCrcQr,
+                10_000L,
+                TRY_CCY,
+                NOW))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("CRC");
+        assertThatThrownBy(() -> PosTransaction.authorize(
+                "CRD-1",
+                wallet.getId().getValue(),
+                "MERCH-TR-01",
+                "TERM-POS-01",
+                "5411",
+                PosRail.TR_QR,
+                "0002015210TR.COM.BKM",
+                10_000L,
+                TRY_CCY,
+                NOW))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> PosTransaction.authorize(
                 "CRD-1",
                 wallet.getId().getValue(),
@@ -118,12 +175,20 @@ class CardQrCashbackDomainTest {
                 NOW))
                 .isInstanceOf(IllegalArgumentException.class);
 
+        // Authorization hold protects held funds against concurrent split-tender or second hold
+        wallet.placePosAuthorizationHold(trQr.getTxId(), 25_000L, TRY_CCY, NOW);
+        assertThat(wallet.availableBalanceMinorUnits()).isEqualTo(5_000L);
+        assertThatThrownBy(() -> wallet.placePosAuthorizationHold("TX-HOLD-2", 6_000L, TRY_CCY, NOW.plusSeconds(1)))
+                .isInstanceOf(InsufficientWalletFundingException.class);
+
         assertThatThrownBy(() -> trQr.capture(26_000L, "STL-OVER", NOW.plusSeconds(10)))
                 .isInstanceOf(IllegalStateException.class);
 
         trQr.capture(25_000L, "STL-OK", NOW.plusSeconds(10));
         assertThat(trQr.getStatus()).isEqualTo(PosTransactionStatus.CAPTURED);
-        wallet.debitForPosSettlement(trQr.getTxId(), 25_000L, TRY_CCY, "MERCH-TR-01", "TR_QR", NOW.plusSeconds(10));
+        wallet.debitForPosSettlement(
+                trQr.getTxId(), 25_000L, 25_000L, TRY_CCY, "MERCH-TR-01", "TR_QR", NOW.plusSeconds(10));
+        assertThat(wallet.getHeldBalanceMinorUnits()).isZero();
         assertThat(wallet.getBalanceMinorUnits()).isEqualTo(5_000L);
 
         assertThatThrownBy(() -> wallet.debitForPosSettlement(

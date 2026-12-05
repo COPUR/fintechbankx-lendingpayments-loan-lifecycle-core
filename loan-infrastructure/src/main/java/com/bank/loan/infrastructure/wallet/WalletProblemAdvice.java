@@ -1,6 +1,7 @@
 package com.bank.loan.infrastructure.wallet;
 
 import com.bank.loan.application.cardqr.CardNotFoundException;
+import com.bank.loan.application.cardqr.PosAcquirerException;
 import com.bank.loan.application.cardqr.PosSettlementCompensatedException;
 import com.bank.loan.application.cardqr.PosTransactionNotFoundException;
 import com.bank.loan.application.wallet.IdempotencyConflictException;
@@ -37,6 +38,11 @@ public class WalletProblemAdvice {
         return problem(HttpStatus.BAD_GATEWAY, "POS_SETTLEMENT_COMPENSATED", ex.getMessage());
     }
 
+    @ExceptionHandler(PosAcquirerException.class)
+    public ResponseEntity<ProblemDetail> handlePosAcquirerError(PosAcquirerException ex) {
+        return problem(HttpStatus.BAD_GATEWAY, "POS_ACQUIRER_ERROR", ex.getMessage());
+    }
+
     @ExceptionHandler(IdempotencyConflictException.class)
     public ResponseEntity<ProblemDetail> handleConflict(IdempotencyConflictException ex) {
         return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", ex.getMessage());
@@ -52,7 +58,11 @@ public class WalletProblemAdvice {
         return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", ex.getMessage());
     }
 
-    @ExceptionHandler({InsufficientWalletFundingException.class, IllegalStateException.class})
+    @ExceptionHandler({
+        InsufficientWalletFundingException.class,
+        IllegalStateException.class,
+        ArithmeticException.class
+    })
     public ResponseEntity<ProblemDetail> handleDomainRuleViolation(RuntimeException ex) {
         return problem(HttpStatus.UNPROCESSABLE_ENTITY, "DOMAIN_RULE_VIOLATION", ex.getMessage());
     }

@@ -47,12 +47,14 @@ class CardQrCashbackServiceTest {
     private List<WalletOutboxMessage> outbox;
     private WalletLedgerService walletService;
     private CardQrCashbackService service;
+    private AtomicBoolean failAcquirerAuthorize;
     private AtomicBoolean failAcquirerCapture;
 
     @BeforeEach
     void setUp() {
         clock = new MutableClock(Instant.parse("2026-12-05T08:00:00Z"));
-        outbox = new ArrayList<>();
+        outbox = java.util.Collections.synchronizedList(new ArrayList<>());
+        failAcquirerAuthorize = new AtomicBoolean(false);
         failAcquirerCapture = new AtomicBoolean(false);
         WalletRepository walletRepo = new InMemoryWalletRepo();
         WalletOutboxPort outboxPort = outbox::add;
@@ -61,6 +63,9 @@ class CardQrCashbackServiceTest {
         PosAcquirerPort acquirerPort = new PosAcquirerPort() {
             @Override
             public void authorizeAtPos(String txId, String tokenizedPanHash, long amountMinor, String rail) {
+                if (failAcquirerAuthorize.get()) {
+                    throw new PosAcquirerException("BKM POS acquirer authorization timeout");
+                }
             }
 
             @Override
@@ -119,6 +124,38 @@ class CardQrCashbackServiceTest {
                 "idem-cashback-claw-01", TRACE, MANDATE).value();
         assertThat(clawed.remainingOrderRewardMinorUnits()).isEqualTo(3_000L);
         assertThat(clawed.walletBalanceAfterMinorUnits()).isEqualTo(3_000L);
+        assertThat(clawed.shortfallReceivableMinorUnits()).isZero();
+
+        // Wrong campaignId on clawback fails closed without mutating grant or balance
+        assertThatThrownBy(() -> service.clawbackCashback(
+                new ClawbackCashbackCommand(
+                        wallet.walletId(), "WRONG-CAMPAIGN", "ORD-9001", 1_000L, "TRY", "Mismatch"),
+                "idem-cashback-claw-badcamp", TRACE, MANDATE))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("campaignId");
+        assertThat(walletService.getWallet(wallet.walletId()).balanceMinorUnits()).isEqualTo(3_000L);
+
+        // Post-spend clawback shortfall debits remaining balance and records receivable offset on next top-up
+        service.earnCashback(
+                new EarnCashbackCommand(
+                        wallet.walletId(), "CAMP-EV-26", "ORD-9003", 100_000L, "TRY", CashbackCategory.EV_MARKETPLACE),
+                "idem-cashback-earn-9003", TRACE, MANDATE);
+        walletService.payAtCheckout(
+                wallet.walletId(),
+                new com.bank.loan.application.wallet.CheckoutSplitTenderCommand("ORD-SPEND", 7_000L, "TRY", 0L, 0L),
+                "idem-wallet-pay-spend", TRACE, MANDATE);
+        CashbackRewardView shortfallClawback = service.clawbackCashback(
+                new ClawbackCashbackCommand(
+                        wallet.walletId(), "CAMP-EV-26", "ORD-9003", 5_000L, "TRY", "Post-spend full return"),
+                "idem-cashback-claw-short", TRACE, MANDATE).value();
+        assertThat(shortfallClawback.walletBalanceAfterMinorUnits()).isZero();
+        assertThat(shortfallClawback.shortfallReceivableMinorUnits()).isEqualTo(4_000L);
+
+        walletService.topUpWallet(
+                wallet.walletId(),
+                new TopUpWalletCommand(6_000L, "TRY", TopUpRail.CARD, "ref-recover"),
+                "idem-wallet-topup-rec", TRACE, MANDATE);
+        assertThat(walletService.getWallet(wallet.walletId()).balanceMinorUnits()).isEqualTo(2_000L);
 
         // Past 24h TTL expires cached idempotency receipt; same orderId under new execution fails duplicate guard
         clock.advance(Duration.ofHours(25));
@@ -152,6 +189,8 @@ class CardQrCashbackServiceTest {
                 "idem-vcard-issue-2002", TRACE, MANDATE).value();
         assertThat(card.status()).isEqualTo(VirtualCardStatus.ACTIVE);
 
+        String trQrBase = "00020101021226140012TR.COM.BKM520457325802TR6304";
+        String validTrQr = trQrBase + com.bank.loan.domain.cardqr.PosTransaction.computeEmvCrc16(trQrBase);
         PosPaymentView authOk = service.authorizePosPayment(
                 new AuthorizePosPaymentCommand(
                         card.cardId(),
@@ -159,11 +198,25 @@ class CardQrCashbackServiceTest {
                         "T-001",
                         "5732",
                         PosRail.TR_QR,
-                        "00020101021226320012TR.COM.BKM520457325802TR",
+                        validTrQr,
                         20_000L,
                         "TRY"),
                 "idem-pos-auth-2002", TRACE, MANDATE).value();
         assertThat(authOk.status()).isEqualTo(PosTransactionStatus.AUTHORIZED);
+
+        // Acquirer authorization failure rolls back both card hold and wallet authorization hold
+        failAcquirerAuthorize.set(true);
+        assertThatThrownBy(() -> service.authorizePosPayment(
+                new AuthorizePosPaymentCommand(
+                        card.cardId(), "M-ELECTRO", "T-001", "5732", PosRail.EMV_CARD, null, 30_000L, "TRY"),
+                "idem-pos-auth-fail-hold", TRACE, MANDATE))
+                .isInstanceOf(PosAcquirerException.class);
+        failAcquirerAuthorize.set(false);
+        PosPaymentView authAfterRollback = service.authorizePosPayment(
+                new AuthorizePosPaymentCommand(
+                        card.cardId(), "M-ELECTRO", "T-001", "5732", PosRail.EMV_CARD, null, 30_000L, "TRY"),
+                "idem-pos-auth-recover-01", TRACE, MANDATE).value();
+        assertThat(authAfterRollback.status()).isEqualTo(PosTransactionStatus.AUTHORIZED);
 
         // Acquirer capture fails -> compensates card hold, persists event & failure receipt before throwing
         failAcquirerCapture.set(true);
@@ -200,6 +253,62 @@ class CardQrCashbackServiceTest {
                         card.cardId(), "M-ELECTRO", "T-001", "5732", PosRail.EMV_CARD, null, 5_000L, "TRY"),
                 "idem-pos-auth-frozen", TRACE, MANDATE))
                 .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void concurrentDuplicateIdempotencyAndHeldBalanceSerializeWithoutRaceOrOverspend() throws Exception {
+        WalletView wallet = walletService.openWallet(
+                new OpenWalletCommand("CUST-CONC-1", KycLevel.VERIFIED, "TRY"),
+                "idem-conc-open-0001", TRACE, MANDATE);
+        walletService.topUpWallet(
+                wallet.walletId(),
+                new TopUpWalletCommand(50_000L, "TRY", TopUpRail.CARD, "ref-conc"),
+                "idem-conc-topup-001", TRACE, MANDATE);
+        VirtualCardView card = service.issueVirtualCard(
+                new IssueVirtualCardCommand(wallet.walletId(), "Concurrent Card", 40_000L, 80_000L),
+                "idem-conc-card-0001", TRACE, MANDATE).value();
+
+        int threads = 8;
+        var executor = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        var startGate = new java.util.concurrent.CountDownLatch(1);
+        try {
+            List<java.util.concurrent.Future<CardQrCommandOutcome<PosPaymentView>>> futures = new ArrayList<>();
+            for (int i = 0; i < threads; i++) {
+                futures.add(executor.submit(() -> {
+                    startGate.await();
+                    return service.authorizePosPayment(
+                            new AuthorizePosPaymentCommand(
+                                    card.cardId(), "M-CONC", "T-CONC", "5411", PosRail.EMV_CARD, null, 30_000L, "TRY"),
+                            "idem-conc-pos-auth-01", TRACE, MANDATE);
+                }));
+            }
+            startGate.countDown();
+            int freshCount = 0;
+            int replayCount = 0;
+            String expectedTxId = null;
+            for (var future : futures) {
+                CardQrCommandOutcome<PosPaymentView> outcome = future.get();
+                if (outcome.replayed()) {
+                    replayCount++;
+                } else {
+                    freshCount++;
+                }
+                if (expectedTxId == null) {
+                    expectedTxId = outcome.value().txId();
+                }
+                assertThat(outcome.value().txId()).isEqualTo(expectedTxId);
+            }
+            assertThat(freshCount).isEqualTo(1);
+            assertThat(replayCount).isEqualTo(threads - 1);
+
+            assertThatThrownBy(() -> service.authorizePosPayment(
+                    new AuthorizePosPaymentCommand(
+                            card.cardId(), "M-CONC", "T-CONC", "5411", PosRail.EMV_CARD, null, 30_000L, "TRY"),
+                    "idem-conc-pos-auth-02", TRACE, MANDATE))
+                    .isInstanceOf(com.bank.loan.domain.wallet.InsufficientWalletFundingException.class);
+        } finally {
+            executor.shutdownNow();
+        }
     }
 
     private static final class MutableClock extends Clock {
@@ -246,6 +355,13 @@ class CardQrCashbackServiceTest {
         @Override
         public boolean existsById(WalletId walletId) {
             return store.containsKey(walletId.getValue());
+        }
+
+        @Override
+        public List<WalletAccount> findByCustomerId(com.bank.shared.kernel.domain.CustomerId customerId) {
+            return store.values().stream()
+                    .filter(wallet -> wallet.getCustomerId().equals(customerId))
+                    .toList();
         }
     }
 

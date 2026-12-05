@@ -292,6 +292,8 @@ paths:
           $ref: '#/components/responses/ProblemConflict'
         '422':
           $ref: '#/components/responses/ProblemUnprocessable'
+        '502':
+          $ref: '#/components/responses/ProblemBadGateway'
 
   /api/v1/pos-payments/{txId}/capture:
     post:
@@ -549,6 +551,7 @@ components:
         - rateBps
         - outboxEventId
         - occurredAt
+        - shortfallReceivableMinorUnits
       properties:
         rewardTxId:
           type: string
@@ -576,6 +579,10 @@ components:
         occurredAt:
           type: string
           format: date-time
+        shortfallReceivableMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
     IssueVirtualCardRequest:
       type: object
       additionalProperties: false

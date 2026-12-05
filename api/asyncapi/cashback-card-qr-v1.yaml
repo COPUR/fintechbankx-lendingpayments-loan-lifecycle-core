@@ -172,7 +172,7 @@ components:
     RewardClawedBackPayload:
       type: object
       additionalProperties: false
-      required: [walletId, campaignId, purchaseOrderId, rewardTxId, clawbackMinorUnits, balanceAfterMinorUnits, currency, reason]
+      required: [walletId, campaignId, purchaseOrderId, rewardTxId, clawbackMinorUnits, balanceAfterMinorUnits, currency, reason, shortfallReceivableMinorUnits]
       properties:
         walletId:
           type: string
@@ -192,6 +192,10 @@ components:
           type: string
         reason:
           type: string
+        shortfallReceivableMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
 
     VirtualCardIssuedPayload:
       type: object

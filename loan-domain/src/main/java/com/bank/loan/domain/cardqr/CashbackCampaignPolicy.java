@@ -1,5 +1,6 @@
 package com.bank.loan.domain.cardqr;
 
+import java.math.BigInteger;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
@@ -39,8 +40,13 @@ public final class CashbackCampaignPolicy {
                     "Purchase amount must be at least " + minPurchaseMinorUnits + " minor units for cashback");
         }
         int rateBps = rateBpsByCategory.getOrDefault(category, 100);
-        long computed = Math.addExact(Math.multiplyExact(purchaseAmountMinorUnits, rateBps), 5_000L) / 10_000L;
-        long capped = Math.min(computed, maxCashbackPerTxMinorUnits);
+        BigInteger computedBig = BigInteger.valueOf(purchaseAmountMinorUnits)
+                .multiply(BigInteger.valueOf(rateBps))
+                .add(BigInteger.valueOf(5_000L))
+                .divide(BigInteger.valueOf(10_000L));
+        long capped = computedBig
+                .min(BigInteger.valueOf(maxCashbackPerTxMinorUnits))
+                .longValueExact();
         if (capped <= 0L) {
             throw new IllegalArgumentException("Computed cashback must be positive");
         }

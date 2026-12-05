@@ -27,8 +27,8 @@ public class KafkaWalletOutboxAdapter implements WalletOutboxPort {
 
     @Override
     public void enqueue(WalletOutboxMessage message) {
-        outbox.add(message);
         if (kafkaTemplate == null) {
+            outbox.add(message);
             return;
         }
         ProducerRecord<String, String> record = new ProducerRecord<>(
@@ -50,6 +50,7 @@ public class KafkaWalletOutboxAdapter implements WalletOutboxPort {
             if (future != null) {
                 future.get(5L, TimeUnit.SECONDS);
             }
+            outbox.add(message);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted while awaiting Kafka broker ACK", ex);

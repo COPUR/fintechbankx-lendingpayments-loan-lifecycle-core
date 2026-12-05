@@ -118,7 +118,15 @@ public final class VirtualCard {
     }
 
     public void releaseDailyHold(long amountMinorUnits, Instant now) {
-        if (amountMinorUnits > 0L) {
+        releaseDailyHold(amountMinorUnits, now, now);
+    }
+
+    public void releaseDailyHold(long amountMinorUnits, Instant authorizationTimestamp, Instant now) {
+        Objects.requireNonNull(now, "now must not be null");
+        LocalDate holdDay = (authorizationTimestamp != null ? authorizationTimestamp : now)
+                .atZone(ZoneOffset.UTC)
+                .toLocalDate();
+        if (amountMinorUnits > 0L && holdDay.equals(spentDayUtc)) {
             dailySpentMinorUnits = Math.max(0L, dailySpentMinorUnits - amountMinorUnits);
         }
         updatedAt = now;

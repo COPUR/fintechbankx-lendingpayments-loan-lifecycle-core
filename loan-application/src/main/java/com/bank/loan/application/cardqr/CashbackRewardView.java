@@ -13,6 +13,7 @@ public record CashbackRewardView(
         String currency,
         int rateBps,
         String outboxEventId,
-        Instant occurredAt
+        Instant occurredAt,
+        long shortfallReceivableMinorUnits
 ) {
 }

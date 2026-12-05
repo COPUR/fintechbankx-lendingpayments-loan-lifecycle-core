@@ -34,27 +34,48 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class WalletFapiDpopFilter extends OncePerRequestFilter {
 
     private static final long MAX_IAT_PAST_SECONDS = 300L;
     private static final long MAX_IAT_FUTURE_SECONDS = 60L;
+    private static final long JTI_REPLAY_WINDOW_SECONDS = 360L;
+    private static final int DEFAULT_MAX_JTI_CACHE_ENTRIES = 10_000;
 
     private final WalletAccessTokenVerifier tokenVerifier;
     private final ObjectMapper objectMapper;
     private final Clock clock;
     private final AuthenticationEntryPoint authenticationEntryPoint;
+    private final int maxJtiCacheEntries;
+    private final ConcurrentHashMap<String, Instant> seenJtiExpirations = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<String> jtiInsertionOrder = new ConcurrentLinkedQueue<>();
 
     public WalletFapiDpopFilter(
             WalletAccessTokenVerifier tokenVerifier,
             ObjectMapper objectMapper,
             Clock clock,
             AuthenticationEntryPoint authenticationEntryPoint) {
+        this(tokenVerifier, objectMapper, clock, authenticationEntryPoint, DEFAULT_MAX_JTI_CACHE_ENTRIES);
+    }
+
+    public WalletFapiDpopFilter(
+            WalletAccessTokenVerifier tokenVerifier,
+            ObjectMapper objectMapper,
+            Clock clock,
+            AuthenticationEntryPoint authenticationEntryPoint,
+            int maxJtiCacheEntries) {
         this.tokenVerifier = Objects.requireNonNull(tokenVerifier, "tokenVerifier must not be null");
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
         this.authenticationEntryPoint = Objects.requireNonNull(
                 authenticationEntryPoint, "authenticationEntryPoint must not be null");
+        if (maxJtiCacheEntries < 1) {
+            throw new IllegalArgumentException("maxJtiCacheEntries must be at least 1");
+        }
+        this.maxJtiCacheEntries = maxJtiCacheEntries;
     }
 
     @Override
@@ -76,10 +97,18 @@ public class WalletFapiDpopFilter extends OncePerRequestFilter {
             FilterChain filterChain) throws ServletException, IOException {
         try {
             Instant now = clock.instant();
-            WalletAccessTokenClaims claims = tokenVerifier.verify(request.getHeader("Authorization"), now);
-            String dpopThumbprint = verifyDpopProof(request.getHeader("DPoP"), request, now);
+            String authHeader = request.getHeader("Authorization");
+            WalletAccessTokenClaims claims = tokenVerifier.verify(authHeader, now);
+            String rawAccessToken = extractRawToken(authHeader);
+            String dpopThumbprint = verifyDpopProof(request.getHeader("DPoP"), request, rawAccessToken, now);
 
-            if (claims.dpopJkt().isPresent() && !claims.dpopJkt().get().equals(dpopThumbprint)) {
+            if (isDpopScheme(authHeader) && claims.dpopJkt().isEmpty()) {
+                throw new WalletAuthenticationException("DPoP access token missing mandatory cnf.jkt binding");
+            }
+            if (claims.dpopJkt().isPresent()
+                    && !MessageDigest.isEqual(
+                            claims.dpopJkt().get().getBytes(StandardCharsets.UTF_8),
+                            dpopThumbprint.getBytes(StandardCharsets.UTF_8))) {
                 throw new WalletAuthenticationException("Access token cnf.jkt does not match DPoP proof key");
             }
 
@@ -99,7 +128,12 @@ public class WalletFapiDpopFilter extends OncePerRequestFilter {
         }
     }
 
-    private String verifyDpopProof(String dpopHeader, HttpServletRequest request, Instant now) {
+    private String verifyDpopProof(
+            String dpopHeader,
+            HttpServletRequest request,
+            String rawAccessToken,
+            Instant now
+    ) {
         if (dpopHeader == null || dpopHeader.isBlank()) {
             throw new WalletAuthenticationException("Missing DPoP proof header");
         }
@@ -151,7 +185,77 @@ public class WalletFapiDpopFilter extends OncePerRequestFilter {
             throw new WalletAuthenticationException("DPoP proof iat outside acceptable clock skew");
         }
 
+        String ath = text(payload, "ath");
+        if (ath == null || ath.isBlank()) {
+            throw new WalletAuthenticationException("DPoP proof missing ath claim");
+        }
+        String expectedAth = computeAccessTokenHash(rawAccessToken);
+        if (!MessageDigest.isEqual(
+                ath.getBytes(StandardCharsets.US_ASCII),
+                expectedAth.getBytes(StandardCharsets.US_ASCII))) {
+            throw new WalletAuthenticationException("DPoP ath does not match access token");
+        }
+
+        recordUniqueJti(jti, now);
         return computeJwkThumbprint(jwk);
+    }
+
+    private void recordUniqueJti(String jti, Instant now) {
+        if (seenJtiExpirations.size() >= maxJtiCacheEntries) {
+            pruneExpiredAndEvictOldestJtis(now);
+        }
+        Instant replayExpiry = now.plusSeconds(JTI_REPLAY_WINDOW_SECONDS);
+        AtomicBoolean replayed = new AtomicBoolean(false);
+        seenJtiExpirations.compute(jti, (ignored, existingExpiry) -> {
+            if (existingExpiry != null && existingExpiry.isAfter(now)) {
+                replayed.set(true);
+                return existingExpiry;
+            }
+            jtiInsertionOrder.offer(jti);
+            return replayExpiry;
+        });
+        if (replayed.get()) {
+            throw new WalletAuthenticationException("DPoP proof jti replay detected");
+        }
+    }
+
+    private void pruneExpiredAndEvictOldestJtis(Instant now) {
+        seenJtiExpirations.entrySet().removeIf(entry -> !entry.getValue().isAfter(now));
+        while (seenJtiExpirations.size() >= maxJtiCacheEntries) {
+            String oldest = jtiInsertionOrder.poll();
+            if (oldest == null) {
+                break;
+            }
+            seenJtiExpirations.remove(oldest);
+        }
+    }
+
+    private static boolean isDpopScheme(String authHeader) {
+        return authHeader != null && authHeader.regionMatches(true, 0, "DPoP ", 0, 5);
+    }
+
+    private static String extractRawToken(String authHeader) {
+        if (authHeader == null || authHeader.isBlank()) {
+            throw new WalletAuthenticationException("Missing Authorization header");
+        }
+        String trimmed = authHeader.trim();
+        if (trimmed.regionMatches(true, 0, "DPoP ", 0, 5)) {
+            return trimmed.substring(5).trim();
+        }
+        if (trimmed.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return trimmed.substring(7).trim();
+        }
+        throw new WalletAuthenticationException("Unsupported Authorization scheme");
+    }
+
+    private static String computeAccessTokenHash(String rawAccessToken) {
+        try {
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(rawAccessToken.getBytes(StandardCharsets.US_ASCII));
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
+        } catch (Exception ex) {
+            throw new WalletAuthenticationException("Failed to hash access token for ath check", ex);
+        }
     }
 
     private void verifyDpopSignature(String alg, JsonNode jwk, String signingInput, String signatureB64) {

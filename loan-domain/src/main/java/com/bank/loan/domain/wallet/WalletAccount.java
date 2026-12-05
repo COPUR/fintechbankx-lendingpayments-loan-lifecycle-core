@@ -19,6 +19,8 @@ public class WalletAccount extends AggregateRoot<WalletId> {
     private final Currency currency;
     private WalletStatus status;
     private long balanceMinorUnits;
+    private long heldBalanceMinorUnits;
+    private long cashbackClawbackReceivableMinorUnits;
     private Instant updatedAt;
     private final List<WalletLedgerEntry> entries = new ArrayList<>();
 
@@ -87,6 +89,7 @@ public class WalletAccount extends AggregateRoot<WalletId> {
                 rail.name(),
                 now);
         this.entries.add(entry);
+        recoverReceivableIfPresent(txId, now);
 
         addDomainEvent(new WalletEvents.WalletToppedUpEvent(
                 UUID.randomUUID().toString(),
@@ -117,7 +120,7 @@ public class WalletAccount extends AggregateRoot<WalletId> {
         }
         Objects.requireNonNull(now, "now must not be null");
 
-        long walletDebit = Math.min(this.balanceMinorUnits, orderTotalMinorUnits);
+        long walletDebit = Math.min(availableBalanceMinorUnits(), orderTotalMinorUnits);
         long remainingAfterWallet = orderTotalMinorUnits - walletDebit;
         long cardFallback = Math.min(maxCardFallbackMinorUnits, remainingAfterWallet);
         long remainingAfterCard = remainingAfterWallet - cardFallback;
@@ -193,6 +196,7 @@ public class WalletAccount extends AggregateRoot<WalletId> {
                 "INSTANT_REFUND",
                 now);
         this.entries.add(entry);
+        recoverReceivableIfPresent(txId, now);
 
         addDomainEvent(new WalletEvents.WalletRefundedEvent(
                 UUID.randomUUID().toString(),
@@ -239,7 +243,68 @@ public class WalletAccount extends AggregateRoot<WalletId> {
                 "CASHBACK:" + validCampaign,
                 now);
         this.entries.add(entry);
+        recoverReceivableIfPresent(entry.transactionId(), now);
         return entry;
+    }
+
+    public record CashbackClawbackResult(
+            WalletLedgerEntry entry,
+            String referenceTxId,
+            long debitedMinorUnits,
+            long shortfallReceivableMinorUnits,
+            long remainingReceivableMinorUnits
+    ) {
+    }
+
+    public CashbackClawbackResult clawbackCashbackWithShortfall(
+            String campaignId,
+            String purchaseOrderId,
+            long amountMinorUnits,
+            Currency requestCurrency,
+            String reason,
+            Instant now
+    ) {
+        requireActiveAndMatchingCurrency(requestCurrency);
+        requireNonBlank(campaignId, "Campaign ID");
+        String validOrder = requireNonBlank(purchaseOrderId, "Purchase order ID");
+        requireNonBlank(reason, "Clawback reason");
+        requirePositiveAmount(amountMinorUnits, "Clawback amount");
+        Objects.requireNonNull(now, "now must not be null");
+
+        long available = Math.max(0L, availableBalanceMinorUnits());
+        long immediateDebit = Math.min(available, amountMinorUnits);
+        long shortfall = amountMinorUnits - immediateDebit;
+
+        WalletLedgerEntry entry = null;
+        String referenceTxId;
+        if (immediateDebit > 0L) {
+            this.balanceMinorUnits -= immediateDebit;
+            referenceTxId = newTransactionId("CLW");
+            entry = new WalletLedgerEntry(
+                    referenceTxId,
+                    WalletLedgerEntry.EntryType.DEBIT_CASHBACK_CLAWBACK,
+                    immediateDebit,
+                    this.balanceMinorUnits,
+                    this.currency,
+                    validOrder,
+                    "CLAWBACK",
+                    now);
+            this.entries.add(entry);
+        } else {
+            referenceTxId = newTransactionId("CLWRCV");
+        }
+        if (shortfall > 0L) {
+            this.cashbackClawbackReceivableMinorUnits =
+                    Math.addExact(this.cashbackClawbackReceivableMinorUnits, shortfall);
+        }
+        this.updatedAt = now;
+        markModified();
+        return new CashbackClawbackResult(
+                entry,
+                referenceTxId,
+                immediateDebit,
+                shortfall,
+                this.cashbackClawbackReceivableMinorUnits);
     }
 
     public WalletLedgerEntry clawbackCashback(
@@ -257,7 +322,7 @@ public class WalletAccount extends AggregateRoot<WalletId> {
         requirePositiveAmount(amountMinorUnits, "Clawback amount");
         Objects.requireNonNull(now, "now must not be null");
 
-        if (amountMinorUnits > this.balanceMinorUnits) {
+        if (amountMinorUnits > availableBalanceMinorUnits()) {
             throw new IllegalStateException("Insufficient wallet balance for cashback clawback");
         }
         this.balanceMinorUnits -= amountMinorUnits;
@@ -277,9 +342,55 @@ public class WalletAccount extends AggregateRoot<WalletId> {
         return entry;
     }
 
+    public void placePosAuthorizationHold(
+            String txId,
+            long amountMinorUnits,
+            Currency requestCurrency,
+            Instant now
+    ) {
+        requireActiveAndMatchingCurrency(requestCurrency);
+        String validTx = requireNonBlank(txId, "Transaction ID");
+        requirePositiveAmount(amountMinorUnits, "POS authorization hold amount");
+        Objects.requireNonNull(now, "now must not be null");
+
+        if (amountMinorUnits > availableBalanceMinorUnits()) {
+            throw new InsufficientWalletFundingException(
+                    "Insufficient available wallet balance for POS authorization " + validTx);
+        }
+        this.heldBalanceMinorUnits = Math.addExact(this.heldBalanceMinorUnits, amountMinorUnits);
+        this.updatedAt = now;
+        markModified();
+    }
+
+    public void releasePosAuthorizationHold(
+            String txId,
+            long amountMinorUnits,
+            Instant now
+    ) {
+        requireNonBlank(txId, "Transaction ID");
+        Objects.requireNonNull(now, "now must not be null");
+        if (amountMinorUnits > 0L) {
+            this.heldBalanceMinorUnits = Math.max(0L, this.heldBalanceMinorUnits - amountMinorUnits);
+        }
+        this.updatedAt = now;
+        markModified();
+    }
+
     public WalletLedgerEntry debitForPosSettlement(
             String txId,
             long amountMinorUnits,
+            Currency requestCurrency,
+            String merchantId,
+            String rail,
+            Instant now
+    ) {
+        return debitForPosSettlement(txId, amountMinorUnits, 0L, requestCurrency, merchantId, rail, now);
+    }
+
+    public WalletLedgerEntry debitForPosSettlement(
+            String txId,
+            long amountMinorUnits,
+            long releaseHoldMinorUnits,
             Currency requestCurrency,
             String merchantId,
             String rail,
@@ -290,12 +401,18 @@ public class WalletAccount extends AggregateRoot<WalletId> {
         requireNonBlank(merchantId, "Merchant ID");
         String validRail = requireNonBlank(rail, "POS rail");
         requirePositiveAmount(amountMinorUnits, "POS settlement amount");
+        if (releaseHoldMinorUnits < 0L) {
+            throw new IllegalArgumentException("Release hold amount must not be negative");
+        }
         Objects.requireNonNull(now, "now must not be null");
 
-        if (amountMinorUnits > this.balanceMinorUnits) {
+        long releasedHold = Math.min(this.heldBalanceMinorUnits, releaseHoldMinorUnits);
+        long usableBalance = Math.addExact(availableBalanceMinorUnits(), releasedHold);
+        if (amountMinorUnits > usableBalance || amountMinorUnits > this.balanceMinorUnits) {
             throw new InsufficientWalletFundingException(
                     "Insufficient wallet balance for POS capture " + validTx);
         }
+        this.heldBalanceMinorUnits -= releasedHold;
         this.balanceMinorUnits -= amountMinorUnits;
         this.updatedAt = now;
         markModified();
@@ -387,8 +504,43 @@ public class WalletAccount extends AggregateRoot<WalletId> {
         return status;
     }
 
+    private void recoverReceivableIfPresent(String referenceId, Instant now) {
+        if (this.cashbackClawbackReceivableMinorUnits <= 0L) {
+            return;
+        }
+        long available = availableBalanceMinorUnits();
+        if (available <= 0L) {
+            return;
+        }
+        long offset = Math.min(this.cashbackClawbackReceivableMinorUnits, available);
+        this.balanceMinorUnits -= offset;
+        this.cashbackClawbackReceivableMinorUnits -= offset;
+        this.updatedAt = now;
+        this.entries.add(new WalletLedgerEntry(
+                newTransactionId("CLW"),
+                WalletLedgerEntry.EntryType.DEBIT_CASHBACK_CLAWBACK,
+                offset,
+                this.balanceMinorUnits,
+                this.currency,
+                referenceId,
+                "CLAWBACK_OFFSET",
+                now));
+    }
+
     public long getBalanceMinorUnits() {
         return balanceMinorUnits;
+    }
+
+    public long getHeldBalanceMinorUnits() {
+        return heldBalanceMinorUnits;
+    }
+
+    public long availableBalanceMinorUnits() {
+        return Math.subtractExact(balanceMinorUnits, heldBalanceMinorUnits);
+    }
+
+    public long getCashbackClawbackReceivableMinorUnits() {
+        return cashbackClawbackReceivableMinorUnits;
     }
 
     public Currency getCurrency() {

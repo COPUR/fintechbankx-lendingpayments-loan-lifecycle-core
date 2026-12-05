@@ -75,6 +75,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -99,14 +100,14 @@ class CardQrHttpAndOutboxIntegrationTest {
     private KafkaTemplate<String, String> kafkaTemplate;
 
     @Autowired
-    private AtomicBoolean failAcquirerCapture;
+    private ControllablePosAcquirer posAcquirer;
 
     private MockMvc mockMvc;
 
     @BeforeEach
     @SuppressWarnings("unchecked")
     void setUp() {
-        failAcquirerCapture.set(false);
+        posAcquirer.reset();
         clearInvocations(kafkaTemplate);
         when(kafkaTemplate.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.completedFuture(null));
         mockMvc = MockMvcBuilders.webAppContextSetup(wac)
@@ -123,7 +124,7 @@ class CardQrHttpAndOutboxIntegrationTest {
         MvcResult openRes = mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-open-0001")
@@ -136,7 +137,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
                         .header("DPoP", signedDpopProof(
-                                "POST", "http://localhost/api/v1/wallets/" + walletId + "/top-ups"))
+                                "POST", "http://localhost/api/v1/wallets/" + walletId + "/top-ups", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-topup-001")
@@ -147,7 +148,7 @@ class CardQrHttpAndOutboxIntegrationTest {
         mockMvc.perform(post("/api/v1/cashback/earn")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", bankerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-earn-0001")
@@ -157,12 +158,13 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 + "\"currency\":\"TRY\",\"category\":\"EV_MARKETPLACE\"}"))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.rewardMinorUnits").value(5000))
-                .andExpect(jsonPath("$.walletBalanceAfterMinorUnits").value(65000));
+                .andExpect(jsonPath("$.walletBalanceAfterMinorUnits").value(65000))
+                .andExpect(jsonPath("$.shortfallReceivableMinorUnits").value(0));
 
         MvcResult cardRes = mockMvc.perform(post("/api/v1/virtual-cards")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/virtual-cards"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/virtual-cards", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-card-0001")
@@ -172,16 +174,18 @@ class CardQrHttpAndOutboxIntegrationTest {
                 .andReturn();
         String cardId = MAPPER.readTree(cardRes.getResponse().getContentAsString()).get("cardId").asText();
 
+        String trQrBase = "00020101021226140012TR.COM.BKM520454116304";
+        String validTrQr = trQrBase + com.bank.loan.domain.cardqr.PosTransaction.computeEmvCrc16(trQrBase);
         MvcResult authRes = mockMvc.perform(post("/api/v1/pos-payments/authorize")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-auth-0001")
                         .content("{\"cardId\":\"" + cardId + "\",\"merchantId\":\"MER-BKM-1\","
                                 + "\"terminalId\":\"POS-1\",\"mcc\":\"5411\",\"rail\":\"TR_QR\","
-                                + "\"qrPayload\":\"00020101021226320012TR.COM.BKM52045411\","
+                                + "\"qrPayload\":\"" + validTrQr + "\","
                                 + "\"amountMinorUnits\":15000,\"currency\":\"TRY\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
@@ -191,7 +195,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", bankerAuth)
                         .header("DPoP", signedDpopProof(
-                                "POST", "http://localhost/api/v1/pos-payments/" + txId + "/capture"))
+                                "POST", "http://localhost/api/v1/pos-payments/" + txId + "/capture", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-cap-00001")
@@ -202,7 +206,7 @@ class CardQrHttpAndOutboxIntegrationTest {
         mockMvc.perform(post("/api/v1/cashback/clawback")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", bankerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/clawback"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/clawback", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-claw-0001")
@@ -210,13 +214,31 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 + "\"purchaseOrderId\":\"ORD-CQR-1\",\"clawbackAmountMinorUnits\":1000,"
                                 + "\"currency\":\"TRY\",\"reason\":\"Partial return\"}"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.remainingOrderRewardMinorUnits").value(4000));
+                .andExpect(jsonPath("$.remainingOrderRewardMinorUnits").value(4000))
+                .andExpect(jsonPath("$.shortfallReceivableMinorUnits").value(0));
+
+        // Acquirer authorization failure maps to 502 POS_ACQUIRER_ERROR and rolls back holds cleanly
+        posAcquirer.failAuthorize.set(true);
+        mockMvc.perform(post("/api/v1/pos-payments/authorize")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .header("Authorization", customerAuth)
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize", customerAuth))
+                        .header("X-FAPI-Interaction-ID", INTERACTION_ID)
+                        .header("traceparent", TRACEPARENT)
+                        .header("Idempotency-Key", "idem-cqr-auth-502")
+                        .content("{\"cardId\":\"" + cardId + "\",\"merchantId\":\"MER-BKM-2\","
+                                + "\"terminalId\":\"POS-2\",\"mcc\":\"5411\",\"rail\":\"EMV_CARD\","
+                                + "\"amountMinorUnits\":5000,\"currency\":\"TRY\"}"))
+                .andExpect(status().isBadGateway())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("POS_ACQUIRER_ERROR"));
+        posAcquirer.failAuthorize.set(false);
 
         // Compensated POS capture failure returns 502 + emits evt.card.pos-settlement-compensated.v1
         MvcResult authFailRes = mockMvc.perform(post("/api/v1/pos-payments/authorize")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-auth-0002")
@@ -227,12 +249,12 @@ class CardQrHttpAndOutboxIntegrationTest {
                 .andReturn();
         String txFailId = MAPPER.readTree(authFailRes.getResponse().getContentAsString()).get("txId").asText();
 
-        failAcquirerCapture.set(true);
+        posAcquirer.failCapture.set(true);
         mockMvc.perform(post("/api/v1/pos-payments/{txId}/capture", txFailId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", bankerAuth)
                         .header("DPoP", signedDpopProof(
-                                "POST", "http://localhost/api/v1/pos-payments/" + txFailId + "/capture"))
+                                "POST", "http://localhost/api/v1/pos-payments/" + txFailId + "/capture", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-cap-fail2")
@@ -244,7 +266,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
                         .header("DPoP", signedDpopProof(
-                                "POST", "http://localhost/api/v1/virtual-cards/" + cardId + "/freeze"))
+                                "POST", "http://localhost/api/v1/virtual-cards/" + cardId + "/freeze", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-cqr-frz-00001")
@@ -273,15 +295,21 @@ class CardQrHttpAndOutboxIntegrationTest {
         );
 
         for (ProducerRecord<String, String> rec : captor.getAllValues()) {
-            String ceType = new String(rec.headers().lastHeader("ce_type").value(), StandardCharsets.UTF_8);
+            String ceId = headerValue(rec, "ce_id");
+            String ceType = headerValue(rec, "ce_type");
+            String ceSource = headerValue(rec, "ce_source");
+            String ceTime = headerValue(rec, "ce_time");
+            String recTrace = headerValue(rec, "traceparent");
+            assertThat(ceId).matches("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$");
+            assertThat(ceType).startsWith("evt.");
+            assertThat(ceSource).startsWith("urn:bank:svc-ln-loan-lifecycle:");
+            assertThat(Instant.parse(ceTime)).isNotNull();
+            assertThat(recTrace).isEqualTo(TRACEPARENT);
+
             String schemaName = eventToSchema.get(ceType);
             if (schemaName != null) {
                 Map<String, Object> payloadSchema = (Map<String, Object>) schemas.get(schemaName);
-                Set<String> expectedProps = ((Map<String, Object>) payloadSchema.get("properties")).keySet();
-                JsonNode node = MAPPER.readTree(rec.value());
-                Set<String> actualProps = new java.util.HashSet<>();
-                node.fieldNames().forEachRemaining(actualProps::add);
-                assertThat(actualProps).isEqualTo(expectedProps);
+                assertPayloadMatchesSchema(MAPPER.readTree(rec.value()), payloadSchema);
             }
         }
     }
@@ -309,7 +337,7 @@ class CardQrHttpAndOutboxIntegrationTest {
         mockMvc.perform(post("/api/v1/cashback/earn")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", algNone)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn", algNone))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-algnone-cqr-1")
@@ -320,7 +348,7 @@ class CardQrHttpAndOutboxIntegrationTest {
         mockMvc.perform(post("/api/v1/cashback/earn")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", viewerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn", viewerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-rbac-cqr-0001")
@@ -333,7 +361,7 @@ class CardQrHttpAndOutboxIntegrationTest {
         mockMvc.perform(post("/api/v1/virtual-cards")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/virtual-cards"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/virtual-cards", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-extra-cqr-001")
@@ -342,7 +370,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 + "\"rawPan\":\"forbidden\"}"))
                 .andExpect(status().isBadRequest());
 
-        // Failed Kafka broker ACK fails outbox relay explicitly instead of swallowing errors
+        // Failed Kafka broker ACK fails outbox relay explicitly without recording ghost outbox entry
         KafkaTemplate<String, String> failingKafka = mock(KafkaTemplate.class);
         when(failingKafka.send(any(ProducerRecord.class)))
                 .thenReturn(CompletableFuture.failedFuture(new RuntimeException("Broker down")));
@@ -353,6 +381,34 @@ class CardQrHttpAndOutboxIntegrationTest {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> strictOutbox.enqueue(msg))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("Kafka broker ACK failed");
+        assertThat(strictOutbox.snapshot()).isEmpty();
+
+        // Offline outbox adapter (null KafkaTemplate) stores in-memory cleanly
+        KafkaWalletOutboxAdapter offlineOutbox = new KafkaWalletOutboxAdapter(null);
+        offlineOutbox.enqueue(msg);
+        assertThat(offlineOutbox.snapshot()).hasSize(1);
+
+        // Default InMemoryPosAcquirerAdapter resilience bounds & validation
+        InMemoryPosAcquirerAdapter acquirerAdapter = new InMemoryPosAcquirerAdapter();
+        assertThat(acquirerAdapter.getAcquireTimeout()).isEqualTo(java.time.Duration.ofMillis(2500));
+        assertThat(acquirerAdapter.getMaxAttempts()).isEqualTo(2);
+        acquirerAdapter.authorizeAtPos("POS-1", "abc".repeat(21) + "a", 1_000L, "EMV_CARD");
+        acquirerAdapter.captureAtPos("POS-1", 1_000L, "STL-1");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new InMemoryPosAcquirerAdapter(java.time.Duration.ZERO, 2))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> new InMemoryPosAcquirerAdapter(java.time.Duration.ofMillis(500), 0))
+                .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> acquirerAdapter.authorizeAtPos(" ", "hash", 100L, "EMV_CARD"))
+                .isInstanceOf(PosAcquirerException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> acquirerAdapter.authorizeAtPos("POS-1", "hash", 0L, "EMV_CARD"))
+                .isInstanceOf(PosAcquirerException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> acquirerAdapter.captureAtPos("POS-1", 0L, "STL-1"))
+                .isInstanceOf(PosAcquirerException.class);
     }
 
     @Configuration
@@ -431,24 +487,8 @@ class CardQrHttpAndOutboxIntegrationTest {
         }
 
         @Bean
-        AtomicBoolean failAcquirerCapture() {
-            return new AtomicBoolean(false);
-        }
-
-        @Bean
-        PosAcquirerPort posAcquirerPort(AtomicBoolean failAcquirerCapture) {
-            return new PosAcquirerPort() {
-                @Override
-                public void authorizeAtPos(String txId, String tokenizedPanHash, long amountMinor, String rail) {
-                }
-
-                @Override
-                public void captureAtPos(String txId, long amountMinor, String settlementRef) {
-                    if (failAcquirerCapture.get()) {
-                        throw new PosAcquirerException("POS acquirer settlement declined");
-                    }
-                }
-            };
+        ControllablePosAcquirer posAcquirerPort() {
+            return new ControllablePosAcquirer();
         }
 
         @Bean
@@ -476,6 +516,73 @@ class CardQrHttpAndOutboxIntegrationTest {
         }
     }
 
+    private static String headerValue(ProducerRecord<String, String> record, String headerName) {
+        var header = record.headers().lastHeader(headerName);
+        assertThat(header).as("Missing header %s", headerName).isNotNull();
+        return new String(header.value(), StandardCharsets.UTF_8);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void assertPayloadMatchesSchema(JsonNode node, Map<String, Object> payloadSchema) {
+        Map<String, Object> properties = (Map<String, Object>) payloadSchema.get("properties");
+        List<String> required = (List<String>) payloadSchema.get("required");
+        Set<String> actualProps = new java.util.HashSet<>();
+        node.fieldNames().forEachRemaining(actualProps::add);
+        assertThat(actualProps).isEqualTo(properties.keySet());
+        if (required != null) {
+            for (String req : required) {
+                assertThat(node.hasNonNull(req)).as("Required field %s missing or null", req).isTrue();
+            }
+        }
+        for (Map.Entry<String, Object> entry : properties.entrySet()) {
+            String field = entry.getKey();
+            Map<String, Object> fieldSchema = (Map<String, Object>) entry.getValue();
+            JsonNode value = node.get(field);
+            String type = String.valueOf(fieldSchema.get("type"));
+            if ("integer".equals(type)) {
+                assertThat(value.isIntegralNumber()).as("Field %s must be integer", field).isTrue();
+                Object minObj = fieldSchema.get("minimum");
+                if (minObj instanceof Number minNum) {
+                    assertThat(value.asLong()).isGreaterThanOrEqualTo(minNum.longValue());
+                }
+            } else if ("string".equals(type)) {
+                assertThat(value.isTextual()).as("Field %s must be string", field).isTrue();
+                Object patternObj = fieldSchema.get("pattern");
+                if (patternObj instanceof String pattern) {
+                    assertThat(value.asText()).matches(pattern);
+                }
+                Object enumObj = fieldSchema.get("enum");
+                if (enumObj instanceof List<?> enumValues) {
+                    assertThat(enumValues.stream().map(Object::toString).toList()).contains(value.asText());
+                }
+            }
+        }
+    }
+
+    static final class ControllablePosAcquirer implements PosAcquirerPort {
+        final AtomicBoolean failAuthorize = new AtomicBoolean(false);
+        final AtomicBoolean failCapture = new AtomicBoolean(false);
+
+        void reset() {
+            failAuthorize.set(false);
+            failCapture.set(false);
+        }
+
+        @Override
+        public void authorizeAtPos(String txId, String tokenizedPanHash, long amountMinor, String rail) {
+            if (failAuthorize.get()) {
+                throw new PosAcquirerException("POS acquirer authorization declined");
+            }
+        }
+
+        @Override
+        public void captureAtPos(String txId, long amountMinor, String settlementRef) {
+            if (failCapture.get()) {
+                throw new PosAcquirerException("POS acquirer settlement declined");
+            }
+        }
+    }
+
     private static String signedAccessToken(String sub, List<String> roles, String jkt) throws Exception {
         return signRsaJwt(
                 Map.of("alg", "RS256", "typ", "JWT"),
@@ -484,7 +591,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                 TOKEN_RSA_KP.getPrivate());
     }
 
-    private static String signedDpopProof(String htm, String htu) throws Exception {
+    private static String signedDpopProof(String htm, String htu, String authorizationHeader) throws Exception {
         ECPublicKey pub = (ECPublicKey) DPOP_EC_KP.getPublic();
         Map<String, Object> jwk = new LinkedHashMap<>();
         jwk.put("kty", "EC");
@@ -492,11 +599,14 @@ class CardQrHttpAndOutboxIntegrationTest {
         jwk.put("x", base64UrlUnsigned(pub.getW().getAffineX()));
         jwk.put("y", base64UrlUnsigned(pub.getW().getAffineY()));
         Map<String, Object> header = Map.of("typ", "dpop+jwt", "alg", "ES256", "jwk", jwk);
-        Map<String, Object> payload = Map.of(
-                "jti", UUID.randomUUID().toString(),
-                "htm", htm,
-                "htu", htu,
-                "iat", FIXED_NOW.getEpochSecond());
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("jti", UUID.randomUUID().toString());
+        payload.put("htm", htm);
+        payload.put("htu", htu);
+        payload.put("iat", FIXED_NOW.getEpochSecond());
+        String rawToken = authorizationHeader.substring(authorizationHeader.indexOf(' ') + 1).trim();
+        byte[] athDigest = MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.US_ASCII));
+        payload.put("ath", Base64.getUrlEncoder().withoutPadding().encodeToString(athDigest));
         String input = encodeJson(header) + "." + encodeJson(payload);
         Signature sig = Signature.getInstance("SHA256withECDSAinP1363Format");
         sig.initSign(DPOP_EC_KP.getPrivate());
