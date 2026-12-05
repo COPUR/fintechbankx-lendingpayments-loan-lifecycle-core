@@ -1,0 +1,205 @@
+asyncapi: 3.0.0
+info:
+  title: FinTechBankX LEND Agent Mandate & Guarded MCP Events
+  version: 1.0.0
+  description: |
+    AsyncAPI 3.0.0 event contracts for ELMS-37 family-local LEND agent mandates, HITL decisions,
+    and guarded Wallet/Lending MCP tool executions. Emitted with CloudEvents 1.0 headers
+    (ce_id, ce_type, ce_specversion, ce_source, ce_time, traceparent, mandateid).
+servers:
+  kafka:
+    host: kafka:9092
+    protocol: kafka
+    description: LEND bounded-context Kafka broker
+channels:
+  evtLendMandateCreated:
+    address: evt.lend.mandate.created.v1
+    messages:
+      LendMandateCreated:
+        $ref: '#/components/messages/LendMandateCreated'
+  evtLendMandateRevoked:
+    address: evt.lend.mandate.revoked.v1
+    messages:
+      LendMandateRevoked:
+        $ref: '#/components/messages/LendMandateRevoked'
+  evtLendMcpHitlRequested:
+    address: evt.lend.mcp.hitl-requested.v1
+    messages:
+      LendMcpHitlRequested:
+        $ref: '#/components/messages/LendMcpHitlRequested'
+  evtLendMcpHitlDecided:
+    address: evt.lend.mcp.hitl-decided.v1
+    messages:
+      LendMcpHitlDecided:
+        $ref: '#/components/messages/LendMcpHitlDecided'
+  evtLendMcpToolExecuted:
+    address: evt.lend.mcp.tool-executed.v1
+    messages:
+      LendMcpToolExecuted:
+        $ref: '#/components/messages/LendMcpToolExecuted'
+  evtLendMcpToolDenied:
+    address: evt.lend.mcp.tool-denied.v1
+    messages:
+      LendMcpToolDenied:
+        $ref: '#/components/messages/LendMcpToolDenied'
+operations:
+  publishMandateCreated:
+    action: send
+    channel:
+      $ref: '#/channels/evtLendMandateCreated'
+  publishMandateRevoked:
+    action: send
+    channel:
+      $ref: '#/channels/evtLendMandateRevoked'
+  publishHitlRequested:
+    action: send
+    channel:
+      $ref: '#/channels/evtLendMcpHitlRequested'
+  publishHitlDecided:
+    action: send
+    channel:
+      $ref: '#/channels/evtLendMcpHitlDecided'
+  publishToolExecuted:
+    action: send
+    channel:
+      $ref: '#/channels/evtLendMcpToolExecuted'
+  publishToolDenied:
+    action: send
+    channel:
+      $ref: '#/channels/evtLendMcpToolDenied'
+components:
+  messages:
+    LendMandateCreated:
+      name: LendMandateCreated
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/LendMandateCreatedPayload'
+    LendMandateRevoked:
+      name: LendMandateRevoked
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/LendMandateRevokedPayload'
+    LendMcpHitlRequested:
+      name: LendMcpHitlRequested
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/LendMcpHitlRequestedPayload'
+    LendMcpHitlDecided:
+      name: LendMcpHitlDecided
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/LendMcpHitlDecidedPayload'
+    LendMcpToolExecuted:
+      name: LendMcpToolExecuted
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/LendMcpToolExecutedPayload'
+    LendMcpToolDenied:
+      name: LendMcpToolDenied
+      contentType: application/json
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/LendMcpToolDeniedPayload'
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required: [ce_id, ce_type, ce_specversion, ce_source, ce_time, traceparent, mandateid]
+      properties:
+        ce_id: { type: string, minLength: 1 }
+        ce_type: { type: string, minLength: 1 }
+        ce_specversion: { type: string, enum: ['1.0'] }
+        ce_source: { type: string, minLength: 1 }
+        ce_time: { type: string, format: date-time }
+        traceparent:
+          type: string
+          pattern: '^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$'
+        mandateid: { type: string, minLength: 1 }
+    LendMandateCreatedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - agentId
+        - customerRef
+        - currency
+        - perTxCapMinorUnits
+        - dailyCapMinorUnits
+        - monthlyCapMinorUnits
+        - expiresAt
+      properties:
+        mandateId: { type: string, minLength: 3 }
+        agentId: { type: string, minLength: 3 }
+        customerRef: { type: string, minLength: 3 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        perTxCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        dailyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        monthlyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        expiresAt: { type: string, format: date-time }
+    LendMandateRevokedPayload:
+      type: object
+      additionalProperties: false
+      required: [mandateId, reason, revokedAt]
+      properties:
+        mandateId: { type: string, minLength: 3 }
+        reason: { type: string, minLength: 3 }
+        revokedAt: { type: string, format: date-time }
+    LendMcpHitlRequestedPayload:
+      type: object
+      additionalProperties: false
+      required: [approvalId, mandateId, operation, counterpartyId, amountMinorUnits, currency, expiresAt]
+      properties:
+        approvalId: { type: string, minLength: 36 }
+        mandateId: { type: string, minLength: 3 }
+        operation: { type: string, minLength: 3 }
+        counterpartyId: { type: string, minLength: 2 }
+        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        expiresAt: { type: string, format: date-time }
+    LendMcpHitlDecidedPayload:
+      type: object
+      additionalProperties: false
+      required: [approvalId, mandateId, status, decidedBy, decidedAt]
+      properties:
+        approvalId: { type: string, minLength: 36 }
+        mandateId: { type: string, minLength: 3 }
+        status: { type: string, enum: [APPROVED, REJECTED, EXPIRED] }
+        decidedBy: { type: string, minLength: 2 }
+        decidedAt: { type: string, format: date-time }
+    LendMcpToolExecutedPayload:
+      type: object
+      additionalProperties: false
+      required: [executionId, mandateId, toolName, operation, counterpartyId, amountMinorUnits, currency, dryRun]
+      properties:
+        executionId: { type: string, minLength: 36 }
+        mandateId: { type: string, minLength: 3 }
+        toolName: { type: string, minLength: 3 }
+        operation: { type: string, minLength: 3 }
+        counterpartyId: { type: string, minLength: 2 }
+        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        dryRun: { type: boolean }
+    LendMcpToolDeniedPayload:
+      type: object
+      additionalProperties: false
+      required: [executionId, mandateId, toolName, operation, counterpartyId, amountMinorUnits, currency, denialCode]
+      properties:
+        executionId: { type: string, minLength: 36 }
+        mandateId: { type: string, minLength: 3 }
+        toolName: { type: string, minLength: 3 }
+        operation: { type: string, minLength: 3 }
+        counterpartyId: { type: string, minLength: 2 }
+        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        denialCode: { type: string, minLength: 3 }

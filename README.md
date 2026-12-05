@@ -17,6 +17,8 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) (`svc-ln-loan-
 | `loan-context` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/loan-context.yaml`](api/openapi/loan-context.yaml) | `lend-loan-context` (ASP sync pending `PLT-76`) |
 | `wallet-ledger` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/wallet-ledger-v1.yaml`](api/openapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger` (ASP sync pending `PLT-76`) |
 | `wallet-ledger-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/wallet-ledger-v1.yaml`](api/asyncapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger-events` (ASP sync pending `PLT-76`) |
+| `lend-mandate-mcp` | REST + MCP JSON-RPC 2.0 (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/lend-mandate-mcp-v1.yaml`](api/openapi/lend-mandate-mcp-v1.yaml) | `lend-mandate-mcp` (ASP sync pending `PLT-76`) |
+| `lend-mandate-mcp-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/lend-mandate-mcp-v1.yaml`](api/asyncapi/lend-mandate-mcp-v1.yaml) | `lend-mandate-mcp-events` (ASP sync pending `PLT-76`) |
 
 ## 3. ASP registration (Api-Souq-Plus)
 
@@ -43,25 +45,25 @@ flowchart LR
 
 ### 4.1 Business (owner: business-architect)
 
-- **Current state:** Supports `LN-01..04` e-money wallet capabilities: KYC-verified (`VERIFIED`) wallet opening, top-up exclusively over in-family `CARD` and `BANK_TRANSFER` rails, deterministic split-tender checkout funding (`wallet -> card fallback -> shopping credit`) with atomic fail-fast on insufficient combined funding, and instant refund crediting back to wallet balance, alongside core loan lifecycle capabilities.
-- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, instant shopping credit, e-money wallet ledger, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1`).
+- **Current state:** Supports `LN-01..04` e-money wallet capabilities plus `ELMS-37` (`LN-J-MCP`) family-local agent mandate policies (per-tx/daily/monthly `BigInteger` caps, counterparty allow-list, expiry, revocation, HITL threshold + default-deny timeout) and guarded Wallet/Lending MCP tools (`lend_wallet_transfer`, `lend_wallet_split_checkout`, `lend_loan_offer_quote`, `lend_loan_offer_accept`, `lend_loan_underwriting_check`) isolated strictly inside `LEND`.
+- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, instant shopping credit, e-money wallet ledger, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1..J4`).
 - **Gaps:** External Open Finance payment initiation rails remain intentionally decoupled outside this bounded context; persistent RDBMS outbox relay & scheduled mandate expiry reconciliation remain open for subsequent hardening cards.
 
 ### 4.2 Data (owner: data-architect)
 
-- **Current state:** Owns `WalletAccount` aggregate, immutable `WalletLedgerEntry` append-only records (`CREDIT_TOP_UP`, `DEBIT_CHECKOUT`, `CREDIT_REFUND`), `SplitTenderAllocation`, and loan domain entities using integer minor-unit `long` amounts + ISO 4217 currency. Zero PII in logs or outbox headers (`customerRef` pseudonymous reference only; KVKK/GDPR data minimization). Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.topped-up.v1`, `evt.wallet.debited.v1`, `evt.wallet.refunded.v1`, `wallet.credit.failed.v1`).
+- **Current state:** Owns `WalletAccount` aggregate, immutable `WalletLedgerEntry` append-only records, `SplitTenderAllocation`, `LendAgentMandate`, `HitlApprovalRequest`, and loan domain entities using integer minor-unit amounts + ISO 4217 currency. Zero PII in logs or outbox headers. Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.*`, `evt.lend.mandate.*`, `evt.lend.mcp.*`).
 - **Target vision:** PostgreSQL-backed double-entry ledger tables + transactional outbox table with schema-registry-backed Avro/JSON Schema evolution and KVKK retention/erasure automation.
 - **Gaps:** Flyway PostgreSQL DDL migration for wallet ledger & outbox tables and Debezium/poller relay implementation tracked for persistence follow-up wave.
 
 ### 4.3 Application (owner: application-architect)
 
-- **Current state:** Strict Hexagonal / Clean Architecture across `shared-kernel`, `loan-domain`, `loan-application`, and `loan-infrastructure` enforced by ArchUnit tests (`LoanDomainArchitectureTest`, `LoanApplicationArchitectureTest`) and boundary tests (`WalletContractsAndBoundaryTest`). API-first REST (`WalletController` returning typed records and RFC 9457 `application/problem+json` via `WalletProblemAdvice`), mandatory `Idempotency-Key` (`^[a-zA-Z0-9_-]{16,64}$`), W3C `traceparent`, `X-FAPI-Interaction-ID`, and optional `X-Agent-Mandate-ID` spend-cap/revocation checks.
+- **Current state:** Strict Hexagonal / Clean Architecture across `shared-kernel`, `loan-domain`, `loan-application`, and `loan-infrastructure` enforced by ArchUnit tests (`LoanDomainArchitectureTest`, `LoanApplicationArchitectureTest`) and boundary tests (`WalletContractsAndBoundaryTest`). Exposes `WalletController` and guarded `LendMcpController` (`/api/v1/lend/mcp/**` REST + JSON-RPC 2.0) returning typed records and RFC 9457 `application/problem+json`, `Idempotency-Key` 24h replay/conflict + failure persistence (`noRollbackFor`), W3C `traceparent`, `X-FAPI-Interaction-ID`, and `X-Agent-Mandate-ID` server-side enforcement.
 - **Target vision:** Full OpenAPI 3.1 + AsyncAPI 3.0 contract-driven generation/linting, >85% unit/slice/contract coverage across all modules, and consumer-driven contract verification across `LEND` consumers.
 - **Gaps:** Production Kafka/PostgreSQL Spring profile wiring and end-to-end Testcontainers wallet IT slice planned in next implementation wave.
 
 ### 4.4 Technology (owner: technology-architect; cicd-devsecops for the pipeline)
 
-- **Current state:** Java 23 toolchain, Gradle 9.x multi-module build, Spring Boot `3.3.6`, MapStruct `1.6.3`, ArchUnit `1.4.1`, JaCoCo `0.8.14` enforcing `>= 85%` line coverage across `loan-domain`, `loan-application`, and `loan-infrastructure`. CI enforces Redocly OpenAPI 3.1 lint, `oasdiff` breaking-change checks, FAPI/DPoP contract guard, controller typed-DTO checks, local-path/secret hygiene scans, `gitleaks`, and `cvedetector-scan`. Zero hardcoded secrets (environment/vault-driven config only).
+- **Current state:** Java 23 toolchain, Gradle 9.x multi-module build, Spring Boot `3.3.6`, `nimbus-jose-jwt:10.9.1`, MapStruct `1.6.3`, ArchUnit `1.4.1`, JaCoCo `0.8.14` enforcing `>= 85%` line coverage across `loan-domain`, `loan-application`, and `loan-infrastructure` (`wallet/**`, `mcp/**`). CI enforces Redocly OpenAPI 3.1 lint, `oasdiff` breaking-change checks, FAPI/DPoP contract guard, controller typed-DTO checks, local-path/hygiene scans, `gitleaks`, and `cvedetector-scan`. Zero hardcoded secrets or keys (environment/vault-driven config only).
 - **Target vision:** Cell-isolated Kubernetes deployment with mTLS/SPIFFE workload identity, OTel trace/metrics export (`p95 < 300ms`), signed container images, and automated DevSecOps promotion gates.
 - **Gaps:** Helm/ArgoCD manifests and live Kafka cluster integration tests are staged outside this core service repo.
 
@@ -76,7 +78,7 @@ flowchart LR
   - Cross-cutting: Mandatory `Idempotency-Key` replay/conflict (`409`), `X-Agent-Mandate-ID` spend cap & revocation (`403`), W3C `traceparent` + CloudEvents headers (`ce_id`, `ce_type`, `traceparent`, `mandateid`).
 - **KPIs:** Ledger command `p95 < 300ms`, idempotency conflict integrity `100%`, unit/contract line coverage `>= 85%`, zero cross-context leakage.
 - **Regulatory notes:** Built for KVKK/GDPR data minimization (no PII in events/logs), FAPI 2.0 interaction traceability (`X-FAPI-Interaction-ID` + `DPoP`), and RFC 9457 structured error payloads; formal regulatory sign-off remains subject to compliance gate.
-- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`).
+- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`), `ELMS-37` (`LN-J-MCP`).
 - **Business-depth rating:** `3 / 5` (preliminary self-assessment) — awaiting `business-architect` & BDAT layer owner review on `2026-12-05`.
 
 ## Reference & Cell-Based Architecture

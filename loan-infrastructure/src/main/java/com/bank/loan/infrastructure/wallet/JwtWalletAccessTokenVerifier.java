@@ -8,6 +8,7 @@ import java.security.Signature;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
@@ -72,7 +73,10 @@ public class JwtWalletAccessTokenVerifier implements WalletAccessTokenVerifier {
             jkt = text(cnf, "jkt");
         }
 
-        return new WalletAccessTokenClaims(subject, Set.copyOf(roles), Optional.ofNullable(jkt));
+        return new WalletAccessTokenClaims(
+                subject,
+                Collections.unmodifiableSet(roles),
+                Optional.ofNullable(jkt));
     }
 
     private static String extractToken(String header) {

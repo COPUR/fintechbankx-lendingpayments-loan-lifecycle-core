@@ -1,0 +1,580 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: FinTechBankX LEND Agent Mandates & Guarded MCP Tool Server API
+  version: 1.0.0
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+  description: |
+    Contract-first REST and MCP JSON-RPC 2.0 API for LEND family-local agent mandate policies
+    (per-tx, daily, monthly minor-unit BigInteger caps, counterparty allow-list, expiry, revocation,
+    HITL threshold & default-deny timeout) and guarded Wallet/Lending MCP tools (ELMS-37).
+    Strictly isolated inside Family 3 LEND with zero runtime coupling to CBDC, OPF, EVPNC, or DEN.
+servers:
+  - url: https://loan-lifecycle.lend.fintechbankx.internal
+    description: FinTechBankX LEND Wallet & Loan Lifecycle MCP Tool Server
+security:
+  - dpopAuth: []
+    dpopProof: []
+tags:
+  - name: LEND Agent Mandates
+    description: Issue, query, and revoke family-local agent spend & lending mandate policies
+  - name: Guarded MCP Tools
+    description: List and execute guarded Wallet/Lending tools via REST or MCP JSON-RPC 2.0
+  - name: HITL Approvals
+    description: Human-in-the-loop approval and default-deny decision management
+paths:
+  /api/v1/lend/mcp/mandates:
+    post:
+      tags: [LEND Agent Mandates]
+      operationId: issueLendMandate
+      summary: Issue a family-local Wallet/Lending agent mandate policy
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueLendMandateRequest'
+      responses:
+        '201':
+          description: Agent mandate issued
+          headers:
+            Location:
+              schema: { type: string, format: uri-reference }
+            X-FAPI-Interaction-ID:
+              schema: { type: string, format: uuid }
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LendMandateResponse'
+        '200':
+          description: Idempotent replay of existing mandate
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LendMandateResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestProblem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '409':
+          $ref: '#/components/responses/ConflictProblem'
+  /api/v1/lend/mcp/mandates/{mandateId}:
+    get:
+      tags: [LEND Agent Mandates]
+      operationId: getLendMandate
+      summary: Retrieve current LEND agent mandate caps and revocation status
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+        - $ref: '#/components/parameters/MandateIdPath'
+      responses:
+        '200':
+          description: Current mandate policy and spend counters
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LendMandateResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestProblem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '404':
+          $ref: '#/components/responses/NotFoundProblem'
+  /api/v1/lend/mcp/mandates/{mandateId}/revoke:
+    post:
+      tags: [LEND Agent Mandates]
+      operationId: revokeLendMandate
+      summary: Immediately revoke an agent mandate (fail-closed across all MCP tools)
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+        - $ref: '#/components/parameters/MandateIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevokeLendMandateRequest'
+      responses:
+        '200':
+          description: Mandate revoked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LendMandateResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestProblem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '404':
+          $ref: '#/components/responses/NotFoundProblem'
+        '409':
+          $ref: '#/components/responses/ConflictProblem'
+  /api/v1/lend/mcp/tools:
+    get:
+      tags: [Guarded MCP Tools]
+      operationId: listGuardedLendTools
+      summary: List guarded LEND Wallet & Lending MCP tool definitions
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+      responses:
+        '200':
+          description: Guarded MCP tool catalog
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/McpToolDefinitionResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+  /api/v1/lend/mcp/tools/execute:
+    post:
+      tags: [Guarded MCP Tools]
+      operationId: executeGuardedLendTool
+      summary: Execute a guarded Wallet/Lending MCP tool under server-enforced mandate caps and HITL
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+        - $ref: '#/components/parameters/AgentMandateIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExecuteMcpToolRequest'
+      responses:
+        '200':
+          description: Tool executed (or dry-run validated, or idempotent replay)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpToolExecutionResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestProblem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '409':
+          $ref: '#/components/responses/ConflictProblem'
+        '422':
+          $ref: '#/components/responses/UnprocessableProblem'
+  /api/v1/lend/mcp/rpc:
+    post:
+      tags: [Guarded MCP Tools]
+      operationId: handleMcpJsonRpc
+      summary: Guarded MCP JSON-RPC 2.0 endpoint supporting tools/list and tools/call
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+        - $ref: '#/components/parameters/AgentMandateIdHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/McpJsonRpcRequest'
+      responses:
+        '200':
+          description: MCP JSON-RPC 2.0 response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/McpJsonRpcResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestProblem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '409':
+          $ref: '#/components/responses/ConflictProblem'
+  /api/v1/lend/mcp/hitl-approvals/{approvalId}:
+    get:
+      tags: [HITL Approvals]
+      operationId: getHitlApproval
+      summary: Query status of an HITL approval challenge
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+        - $ref: '#/components/parameters/ApprovalIdPath'
+      responses:
+        '200':
+          description: HITL approval record
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HitlApprovalResponse'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '404':
+          $ref: '#/components/responses/NotFoundProblem'
+  /api/v1/lend/mcp/hitl-approvals/{approvalId}/decide:
+    post:
+      tags: [HITL Approvals]
+      operationId: decideHitlApproval
+      summary: Approve or reject a pending HITL operation prior to default-deny timeout
+      parameters:
+        - $ref: '#/components/parameters/FapiInteractionIdHeader'
+        - $ref: '#/components/parameters/IdempotencyKeyHeader'
+        - $ref: '#/components/parameters/TraceparentHeader'
+        - $ref: '#/components/parameters/ApprovalIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecideHitlApprovalRequest'
+      responses:
+        '200':
+          description: HITL decision recorded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HitlApprovalResponse'
+        '400':
+          $ref: '#/components/responses/BadRequestProblem'
+        '401':
+          $ref: '#/components/responses/UnauthorizedProblem'
+        '403':
+          $ref: '#/components/responses/ForbiddenProblem'
+        '404':
+          $ref: '#/components/responses/NotFoundProblem'
+        '409':
+          $ref: '#/components/responses/ConflictProblem'
+components:
+  securitySchemes:
+    dpopAuth:
+      type: http
+      scheme: DPoP
+      bearerFormat: JWT
+      description: FAPI 2.0 DPoP-bound asymmetric JWT (RS256/ES256 only)
+    dpopProof:
+      type: apiKey
+      in: header
+      name: DPoP
+      description: RFC 9449 DPoP proof JWT bound to cnf.jkt with jti replay protection
+  parameters:
+    FapiInteractionIdHeader:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^[a-zA-Z0-9_-]{16,64}$'
+    TraceparentHeader:
+      name: traceparent
+      in: header
+      required: false
+      schema:
+        type: string
+        pattern: '^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$'
+    AgentMandateIdHeader:
+      name: X-Agent-Mandate-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 64
+    MandateIdPath:
+      name: mandateId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 64
+    ApprovalIdPath:
+      name: approvalId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequestProblem:
+      description: Validation or malformed request error
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    UnauthorizedProblem:
+      description: Missing, expired, or invalid JWT / DPoP proof
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ForbiddenProblem:
+      description: RBAC, mandate policy violation, or HITL approval required/expired/rejected
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    NotFoundProblem:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ConflictProblem:
+      description: Idempotency conflict or invalid state transition
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    UnprocessableProblem:
+      description: Domain rule violation during execution
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+  schemas:
+    IssueLendMandateRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - agentId
+        - customerRef
+        - currency
+        - perTxCapMinorUnits
+        - dailyCapMinorUnits
+        - monthlyCapMinorUnits
+        - hitlApprovalThresholdMinorUnits
+        - hitlTimeoutSeconds
+        - allowedCounterparties
+        - allowedOperations
+        - expiresAt
+      properties:
+        mandateId: { type: string, minLength: 3, maxLength: 64 }
+        agentId: { type: string, minLength: 3, maxLength: 64 }
+        customerRef: { type: string, minLength: 3, maxLength: 64 }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        perTxCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        dailyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        monthlyCapMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        hitlApprovalThresholdMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        hitlTimeoutSeconds: { type: integer, minimum: 10, maximum: 86400 }
+        allowedCounterparties:
+          type: array
+          minItems: 1
+          items: { type: string, minLength: 2 }
+        allowedOperations:
+          type: array
+          minItems: 1
+          items:
+            type: string
+            enum:
+              - WALLET_TRANSFER
+              - WALLET_SPLIT_CHECKOUT
+              - LOAN_OFFER_QUOTE
+              - LOAN_OFFER_ACCEPT_HITL
+              - LOAN_UNDERWRITING_EVALUATE
+        expiresAt: { type: string, format: date-time }
+    RevokeLendMandateRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 3, maxLength: 256 }
+    LendMandateResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - mandateId
+        - agentId
+        - customerRef
+        - currency
+        - perTxCapMinorUnits
+        - dailyCapMinorUnits
+        - monthlyCapMinorUnits
+        - dailySpentMinorUnits
+        - monthlySpentMinorUnits
+        - hitlApprovalThresholdMinorUnits
+        - hitlTimeoutSeconds
+        - allowedCounterparties
+        - allowedOperations
+        - expiresAt
+        - revoked
+        - version
+      properties:
+        mandateId: { type: string }
+        agentId: { type: string }
+        customerRef: { type: string }
+        currency: { type: string }
+        perTxCapMinorUnits: { type: string }
+        dailyCapMinorUnits: { type: string }
+        monthlyCapMinorUnits: { type: string }
+        dailySpentMinorUnits: { type: string }
+        monthlySpentMinorUnits: { type: string }
+        hitlApprovalThresholdMinorUnits: { type: string }
+        hitlTimeoutSeconds: { type: integer }
+        allowedCounterparties:
+          type: array
+          items: { type: string }
+        allowedOperations:
+          type: array
+          items: { type: string }
+        expiresAt: { type: string, format: date-time }
+        revoked: { type: boolean }
+        revokedAt: { type: ['string', 'null'], format: date-time }
+        revocationReason: { type: ['string', 'null'] }
+        version: { type: integer }
+    ExecuteMcpToolRequest:
+      type: object
+      additionalProperties: false
+      required: [toolName, counterpartyId, amountMinorUnits, currency, dryRun]
+      properties:
+        toolName:
+          type: string
+          enum:
+            - lend_wallet_transfer
+            - lend_wallet_split_checkout
+            - lend_loan_offer_quote
+            - lend_loan_offer_accept
+            - lend_loan_underwriting_check
+        walletId: { type: ['string', 'null'] }
+        counterpartyId: { type: string, minLength: 2, maxLength: 128 }
+        amountMinorUnits: { type: string, pattern: '^[0-9]+$' }
+        currency: { type: string, pattern: '^[A-Z]{3}$' }
+        referenceId: { type: ['string', 'null'] }
+        termMonths: { type: ['integer', 'null'], minimum: 1, maximum: 60 }
+        hitlApprovalId: { type: ['string', 'null'], format: uuid }
+        dryRun: { type: boolean }
+    McpToolExecutionResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - executionId
+        - mandateId
+        - toolName
+        - operation
+        - counterpartyId
+        - amountMinorUnits
+        - currency
+        - dryRun
+        - outcome
+        - executedAt
+      properties:
+        executionId: { type: string, format: uuid }
+        mandateId: { type: string }
+        toolName: { type: string }
+        operation: { type: string }
+        counterpartyId: { type: string }
+        amountMinorUnits: { type: string }
+        currency: { type: string }
+        dryRun: { type: boolean }
+        outcome: { type: string, enum: [EXECUTED, DRY_RUN_ALLOWED, DENIED, HITL_PENDING] }
+        hitlApprovalId: { type: ['string', 'null'], format: uuid }
+        referenceResult: { type: ['string', 'null'] }
+        executedAt: { type: string, format: date-time }
+    McpToolDefinitionResponse:
+      type: object
+      additionalProperties: false
+      required: [name, operation, description, requiresMandate, supportsDryRun, alwaysRequiresHitl]
+      properties:
+        name: { type: string }
+        operation: { type: string }
+        description: { type: string }
+        requiresMandate: { type: boolean }
+        supportsDryRun: { type: boolean }
+        alwaysRequiresHitl: { type: boolean }
+    McpJsonRpcRequest:
+      type: object
+      additionalProperties: false
+      required: [jsonrpc, id, method]
+      properties:
+        jsonrpc: { type: string, enum: ['2.0'] }
+        id: { type: string, minLength: 1 }
+        method: { type: string, enum: ['tools/list', 'tools/call'] }
+        params:
+          type: ['object', 'null']
+          $ref: '#/components/schemas/ExecuteMcpToolRequest'
+    McpJsonRpcResponse:
+      type: object
+      additionalProperties: false
+      required: [jsonrpc, id]
+      properties:
+        jsonrpc: { type: string, enum: ['2.0'] }
+        id: { type: string }
+        tools:
+          type: ['array', 'null']
+          items:
+            $ref: '#/components/schemas/McpToolDefinitionResponse'
+        execution:
+          oneOf:
+            - $ref: '#/components/schemas/McpToolExecutionResponse'
+            - type: 'null'
+    DecideHitlApprovalRequest:
+      type: object
+      additionalProperties: false
+      required: [approved]
+      properties:
+        approved: { type: boolean }
+        comment: { type: ['string', 'null'], maxLength: 256 }
+    HitlApprovalResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - approvalId
+        - mandateId
+        - operation
+        - counterpartyId
+        - amountMinorUnits
+        - currency
+        - status
+        - requestedAt
+        - expiresAt
+      properties:
+        approvalId: { type: string, format: uuid }
+        mandateId: { type: string }
+        operation: { type: string }
+        counterpartyId: { type: string }
+        amountMinorUnits: { type: string }
+        currency: { type: string }
+        status: { type: string, enum: [PENDING, APPROVED, REJECTED, EXPIRED] }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        decidedBy: { type: ['string', 'null'] }
+        decidedAt: { type: ['string', 'null'], format: date-time }
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: ['string', 'null'] }
+        code: { type: string }
+        hitlApprovalId: { type: ['string', 'null'], format: uuid }
