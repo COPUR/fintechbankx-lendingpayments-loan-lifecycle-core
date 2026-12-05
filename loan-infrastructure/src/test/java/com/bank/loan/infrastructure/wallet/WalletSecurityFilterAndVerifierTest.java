@@ -118,10 +118,10 @@ class WalletSecurityFilterAndVerifierTest {
         filter.doFilter(nonWalletReq, new MockHttpServletResponse(), nonWalletChain);
         verify(nonWalletChain).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 
-        // Valid RSA DPoP proof + matching cnf.jkt succeeds
+        // Valid RSA DPoP proof + matching cnf.jkt + ath succeeds
         RSAPublicKey dpopRsaPub = (RSAPublicKey) RSA_DPOP_KP.getPublic();
         String rsaJkt = computeRsaJkt(dpopRsaPub);
-        String accessToken = "DPoP " + signRsaJwt(
+        String rawAccessToken = signRsaJwt(
                 Map.of("alg", "RS256", "typ", "JWT"),
                 Map.of(
                         "sub", "rsa-user",
@@ -129,15 +129,19 @@ class WalletSecurityFilterAndVerifierTest {
                         "exp", NOW.plusSeconds(60).getEpochSecond(),
                         "cnf", Map.of("jkt", rsaJkt)),
                 RSA_ACCESS_KP.getPrivate());
+        String accessToken = "DPoP " + rawAccessToken;
+        String validAth = computeAth(rawAccessToken);
+        String validJti = UUID.randomUUID().toString();
         String validRsaDpop = signRsaDpop(
                 dpopRsaPub,
                 RSA_DPOP_KP.getPrivate(),
                 "dpop+jwt",
                 "RS256",
-                UUID.randomUUID().toString(),
+                validJti,
                 "GET",
                 "http://localhost/api/v1/wallets/WAL-9",
-                NOW.getEpochSecond());
+                NOW.getEpochSecond(),
+                validAth);
 
         MockHttpServletRequest validReq = new MockHttpServletRequest("GET", "/api/v1/wallets/WAL-9");
         validReq.setServerName("localhost");
@@ -149,32 +153,78 @@ class WalletSecurityFilterAndVerifierTest {
         filter.doFilter(validReq, new MockHttpServletResponse(), validChain);
         verify(validChain).doFilter(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
 
-        // Stale iat, wrong htu, wrong typ, and malformed DPoP all yield 401 RFC 9457 JSON
+        // Replaying same jti, stale iat, wrong htu, wrong typ, wrong ath, missing ath, missing cnf.jkt all yield 401
+        assertRejected401(filter, accessToken, validRsaDpop, "replayed jti");
+
         String staleDpop = signRsaDpop(
                 dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
                 UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/WAL-9",
-                NOW.minusSeconds(600).getEpochSecond());
+                NOW.minusSeconds(600).getEpochSecond(), validAth);
         assertRejected401(filter, accessToken, staleDpop, "stale iat");
 
         String wrongHtuDpop = signRsaDpop(
                 dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
                 UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/OTHER",
-                NOW.getEpochSecond());
+                NOW.getEpochSecond(), validAth);
         assertRejected401(filter, accessToken, wrongHtuDpop, "wrong htu");
 
         String wrongTypDpop = signRsaDpop(
                 dpopRsaPub, RSA_DPOP_KP.getPrivate(), "JWT", "RS256",
                 UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/WAL-9",
-                NOW.getEpochSecond());
+                NOW.getEpochSecond(), validAth);
         assertRejected401(filter, accessToken, wrongTypDpop, "wrong typ");
+
+        String wrongAthDpop = signRsaDpop(
+                dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
+                UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/WAL-9",
+                NOW.getEpochSecond(), "wrong-access-token-hash");
+        assertRejected401(filter, accessToken, wrongAthDpop, "wrong ath");
+
+        String missingAthDpop = signRsaDpop(
+                dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
+                UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/WAL-9",
+                NOW.getEpochSecond(), null);
+        assertRejected401(filter, accessToken, missingAthDpop, "missing ath");
+
+        String unboundRawToken = signRsaJwt(
+                Map.of("alg", "RS256", "typ", "JWT"),
+                Map.of("sub", "rsa-user", "authorities", List.of("ROLE_BANKER"),
+                        "exp", NOW.plusSeconds(60).getEpochSecond()),
+                RSA_ACCESS_KP.getPrivate());
+        String unboundDpopSchemeToken = "DPoP " + unboundRawToken;
+        String unboundTokenDpop = signRsaDpop(
+                dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
+                UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/WAL-9",
+                NOW.getEpochSecond(), computeAth(unboundRawToken));
+        assertRejected401(filter, unboundDpopSchemeToken, unboundTokenDpop, "DPoP token missing cnf.jkt");
 
         String wrongSigDpop = signRsaDpop(
                 dpopRsaPub, OTHER_RSA_KP.getPrivate(), "dpop+jwt", "RS256",
                 UUID.randomUUID().toString(), "GET", "http://localhost/api/v1/wallets/WAL-9",
-                NOW.getEpochSecond());
+                NOW.getEpochSecond(), validAth);
         assertRejected401(filter, accessToken, wrongSigDpop, "wrong sig");
 
         assertRejected401(filter, accessToken, "bad.jwt", "malformed dpop");
+
+        // Bounded jti replay cache evicts oldest entry when capacity reached and rejects unsupported schemes
+        WalletFapiDpopFilter smallCacheFilter = new WalletFapiDpopFilter(
+                verifier, MAPPER, Clock.fixed(NOW, ZoneOffset.UTC), entryPoint, 2);
+        for (int i = 0; i < 3; i++) {
+            MockHttpServletRequest boundedReq = new MockHttpServletRequest("GET", "/api/v1/wallets/WAL-9");
+            boundedReq.setServerName("localhost");
+            boundedReq.setServerPort(80);
+            boundedReq.addHeader("Authorization", accessToken);
+            boundedReq.addHeader("DPoP", signRsaDpop(
+                    dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
+                    "bounded-jti-" + i, "GET", "http://localhost/api/v1/wallets/WAL-9",
+                    NOW.getEpochSecond(), validAth));
+            smallCacheFilter.doFilter(boundedReq, new MockHttpServletResponse(), mock(FilterChain.class));
+        }
+        assertRejected401(smallCacheFilter, accessToken, signRsaDpop(
+                dpopRsaPub, RSA_DPOP_KP.getPrivate(), "dpop+jwt", "RS256",
+                "bounded-jti-2", "GET", "http://localhost/api/v1/wallets/WAL-9",
+                NOW.getEpochSecond(), validAth), "bounded latest jti replay");
+        assertRejected401(smallCacheFilter, "Basic dXNlcjpwYXNz", validRsaDpop, "Basic scheme rejected");
     }
 
     private static void assertRejected401(
@@ -203,14 +253,28 @@ class WalletSecurityFilterAndVerifierTest {
             String jti,
             String htm,
             String htu,
-            long iat) throws Exception {
+            long iat,
+            String ath) throws Exception {
         Map<String, Object> jwk = new LinkedHashMap<>();
         jwk.put("kty", "RSA");
         jwk.put("n", base64UrlUnsigned(publicKey.getModulus()));
         jwk.put("e", base64UrlUnsigned(publicKey.getPublicExponent()));
         Map<String, Object> header = Map.of("typ", typ, "alg", alg, "jwk", jwk);
-        Map<String, Object> payload = Map.of("jti", jti, "htm", htm, "htu", htu, "iat", iat);
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("jti", jti);
+        payload.put("htm", htm);
+        payload.put("htu", htu);
+        payload.put("iat", iat);
+        if (ath != null) {
+            payload.put("ath", ath);
+        }
         return signRsaJwt(header, payload, privateKey);
+    }
+
+    private static String computeAth(String rawAccessToken) throws Exception {
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(rawAccessToken.getBytes(StandardCharsets.US_ASCII));
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
     }
 
     private static String signRsaJwt(Map<String, Object> header, Map<String, Object> payload, PrivateKey key)

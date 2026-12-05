@@ -103,7 +103,7 @@ class WalletControllerAndAdaptersTest {
         MvcResult openRes = mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-open-001")
@@ -122,7 +122,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets/{walletId}/top-ups", walletId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/" + walletId + "/top-ups"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/" + walletId + "/top-ups", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-topup-01")
@@ -136,7 +136,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets/{walletId}/checkout-payments", walletId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/" + walletId + "/checkout-payments"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/" + walletId + "/checkout-payments", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-pay-0001")
@@ -152,7 +152,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets/{walletId}/refunds", walletId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", bankerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/" + walletId + "/refunds"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/" + walletId + "/refunds", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-ref-0001")
@@ -165,7 +165,7 @@ class WalletControllerAndAdaptersTest {
 
         mockMvc.perform(get("/api/v1/wallets/{walletId}", walletId)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/" + walletId))
+                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/" + walletId, customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT))
                 .andExpect(status().isOk())
@@ -257,7 +257,7 @@ class WalletControllerAndAdaptersTest {
         // DPoP proof bound to wrong HTTP method -> 401
         mockMvc.perform(get("/api/v1/wallets/{walletId}", "WAL-1")
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/WAL-1"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/WAL-1", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT))
                 .andExpect(status().isUnauthorized())
@@ -267,7 +267,7 @@ class WalletControllerAndAdaptersTest {
         // Access token cnf.jkt mismatch with DPoP JWK thumbprint -> 401
         mockMvc.perform(get("/api/v1/wallets/{walletId}", "WAL-1")
                         .header("Authorization", wrongJktAuth)
-                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-1"))
+                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-1", wrongJktAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT))
                 .andExpect(status().isUnauthorized())
@@ -278,7 +278,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", viewerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", viewerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-rbac-001")
@@ -293,7 +293,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets/{walletId}/refunds", "WAL-1")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/WAL-1/refunds"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets/WAL-1/refunds", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-rbac-002")
@@ -311,7 +311,7 @@ class WalletControllerAndAdaptersTest {
 
         mockMvc.perform(get("/api/v1/wallets/{walletId}", "WAL-TRACE-1")
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-TRACE-1"))
+                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-TRACE-1", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID))
                 .andExpect(status().isBadRequest())
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
@@ -319,7 +319,7 @@ class WalletControllerAndAdaptersTest {
 
         mockMvc.perform(get("/api/v1/wallets/{walletId}", "WAL-TRACE-1")
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-TRACE-1"))
+                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-TRACE-1", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", "not-a-valid-traceparent"))
                 .andExpect(status().isBadRequest())
@@ -333,7 +333,7 @@ class WalletControllerAndAdaptersTest {
 
         mockMvc.perform(get("/api/v1/wallets/{walletId}", "WAL-UNKNOWN")
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-UNKNOWN"))
+                        .header("DPoP", signedDpopProof("GET", "http://localhost/api/v1/wallets/WAL-UNKNOWN", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT))
                 .andExpect(status().isNotFound())
@@ -343,7 +343,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-badkyc-1")
@@ -357,7 +357,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-conf-001")
@@ -369,7 +369,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-conf-001")
@@ -384,7 +384,7 @@ class WalletControllerAndAdaptersTest {
         mockMvc.perform(post("/api/v1/wallets")
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("Authorization", customerAuth)
-                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets"))
+                        .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
                         .header("Idempotency-Key", "idem-http-mnd-0001")
@@ -410,7 +410,7 @@ class WalletControllerAndAdaptersTest {
         return signJwt(header, payload, TOKEN_RSA_KEY_PAIR.getPrivate(), "SHA256withRSA");
     }
 
-    private static String signedDpopProof(String htm, String htu) throws Exception {
+    private static String signedDpopProof(String htm, String htu, String authorizationHeader) throws Exception {
         ECPublicKey ecPublicKey = (ECPublicKey) DPOP_EC_KEY_PAIR.getPublic();
         Map<String, Object> jwk = new LinkedHashMap<>();
         jwk.put("kty", "EC");
@@ -428,6 +428,9 @@ class WalletControllerAndAdaptersTest {
         payload.put("htm", htm);
         payload.put("htu", htu);
         payload.put("iat", FIXED_NOW.getEpochSecond());
+        String rawToken = authorizationHeader.substring(authorizationHeader.indexOf(' ') + 1).trim();
+        byte[] athDigest = MessageDigest.getInstance("SHA-256").digest(rawToken.getBytes(StandardCharsets.US_ASCII));
+        payload.put("ath", Base64.getUrlEncoder().withoutPadding().encodeToString(athDigest));
 
         return signJwt(header, payload, DPOP_EC_KEY_PAIR.getPrivate(), "SHA256withECDSAinP1363Format");
     }

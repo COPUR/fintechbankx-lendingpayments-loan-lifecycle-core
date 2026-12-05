@@ -17,6 +17,8 @@ The table below reflects [`api-manifest.yaml`](api-manifest.yaml) (`svc-ln-loan-
 | `loan-context` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/loan-context.yaml`](api/openapi/loan-context.yaml) | `lend-loan-context` (ASP sync pending `PLT-76`) |
 | `wallet-ledger` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/wallet-ledger-v1.yaml`](api/openapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger` (ASP sync pending `PLT-76`) |
 | `wallet-ledger-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/wallet-ledger-v1.yaml`](api/asyncapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger-events` (ASP sync pending `PLT-76`) |
+| `cashback-card-qr` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/cashback-card-qr-v1.yaml`](api/openapi/cashback-card-qr-v1.yaml) | `lend-cashback-card-qr` (ASP sync pending `PLT-76`) |
+| `cashback-card-qr-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/cashback-card-qr-v1.yaml`](api/asyncapi/cashback-card-qr-v1.yaml) | `lend-cashback-card-qr-events` (ASP sync pending `PLT-76`) |
 | `credit-compliance-underwriting` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/credit-compliance-underwriting-v1.yaml`](api/openapi/credit-compliance-underwriting-v1.yaml) | `lend-credit-compliance-underwriting` (ASP sync pending `PLT-76`) |
 | `credit-compliance-underwriting-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/credit-compliance-underwriting-v1.yaml`](api/asyncapi/credit-compliance-underwriting-v1.yaml) | `lend-credit-compliance-underwriting-events` (ASP sync pending `PLT-76`) |
 
@@ -46,15 +48,15 @@ flowchart LR
 
 ### 4.1 Business (owner: business-architect)
 
-- **Current state:** Supports `LN-01..04` e-money wallet capabilities (KYC-verified opening, in-family `CARD`/`BANK_TRANSFER` top-up, deterministic split-tender checkout, instant refunds) **plus** `LN-18` (Turkish consumer-credit `BSMV`, `KKDF`, effective `APR` disclosure, and 14-day withdrawal pre-contract form) and `LN-20` (thin-file cash-flow underwriting using strictly in-family `WalletAccount` + `LoanInstallment` repayment history under explicit consent).
-- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, Turkish statutory credit compliance, instant shopping credit, e-money wallet ledger, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1..LN-J2`).
-- **Gaps:** External Open Finance payment initiation rails remain intentionally decoupled outside this bounded context; persistent RDBMS outbox relay, Flyway DDL for disclosure/assessment tables, and legal/tax sign-off of default `BSMV`/`KKDF` rates per product sub-code remain open for subsequent hardening waves.
+- **Current state:** Supports `LN-01..04` e-money wallet capabilities, `LN-15` campaign cashback earn/clawback directly to wallet ledger, `LN-16` tokenized virtual card issuing, instant freeze, EMV contactless & EMVCo `TR.COM.BKM` TR-QR POS authorization, capture, and settlement-failure rollback compensation, **plus** `LN-18` (Turkish consumer-credit `BSMV`, `KKDF`, effective `APR` disclosure, and 14-day withdrawal pre-contract form) and `LN-20` (thin-file cash-flow underwriting using strictly in-family `WalletAccount` + `LoanInstallment` repayment history under explicit consent).
+- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, Turkish statutory credit compliance, instant shopping credit, e-money wallet ledger, cashback/card/QR POS, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1..LN-J2`).
+- **Gaps:** External Open Finance payment initiation rails remain intentionally decoupled outside this bounded context; persistent RDBMS outbox relay, Flyway DDL for wallet/card/disclosure/assessment tables, and legal/tax sign-off of default `BSMV`/`KKDF` rates per product sub-code remain open for subsequent hardening waves.
 
 ### 4.2 Data (owner: data-architect)
 
-- **Current state:** Owns `WalletAccount`, immutable `WalletLedgerEntry`, `SplitTenderAllocation`, `PreContractDisclosure` (exact `BigInteger` minor-unit installment tax schedule), and `CashFlowUnderwritingAssessment` entities in integer minor-unit `long` amounts + ISO 4217 currency (`TRY`). Zero PII in logs or outbox headers (`customerRef` pseudonymous reference only; KVKK/GDPR data minimization). Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.*`, `evt.ln.pre-contract-disclosed.v1`, `evt.rsk.risk.v1`, `evt.rsk.underwriting-denied.v1`).
-- **Target vision:** PostgreSQL-backed double-entry ledger, compliance disclosure, and underwriting audit tables + transactional outbox table with schema-registry-backed JSON Schema evolution and KVKK retention/erasure automation.
-- **Gaps:** Flyway PostgreSQL DDL migration for wallet/compliance/underwriting tables and Debezium/poller relay implementation tracked for persistence follow-up wave.
+- **Current state:** Owns `WalletAccount` aggregate, immutable `WalletLedgerEntry` append-only records (`CREDIT_TOP_UP`, `DEBIT_CHECKOUT`, `CREDIT_REFUND`, `CREDIT_CASHBACK`, `DEBIT_CASHBACK_CLAWBACK`, `DEBIT_POS_CAPTURE`, `CREDIT_POS_REFUND`), `CashbackGrant`, `VirtualCard` (SHA-256 `tokenizedPanHash` + masked PAN only, zero raw PAN/CVV), `PosTransaction`, `PreContractDisclosure` (exact `BigInteger` minor-unit installment tax schedule), and `CashFlowUnderwritingAssessment` entities in integer minor-unit `long` amounts + ISO 4217 currency. Zero PII in logs or outbox headers (`customerRef` pseudonymous reference only; KVKK/GDPR data minimization). Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.*`, `evt.card.*`, `evt.ln.pre-contract-disclosed.v1`, `evt.rsk.risk.v1`, `evt.rsk.underwriting-denied.v1`).
+- **Target vision:** PostgreSQL-backed double-entry ledger, card/POS, compliance disclosure, and underwriting audit tables + transactional outbox table with schema-registry-backed JSON Schema evolution and KVKK retention/erasure automation.
+- **Gaps:** Flyway PostgreSQL DDL migration for wallet/card/compliance/underwriting tables and Debezium/poller relay implementation tracked for persistence follow-up wave.
 
 ### 4.3 Application (owner: application-architect)
 
@@ -76,6 +78,8 @@ flowchart LR
   - `LN-02`: Top-up accepts strictly in-family `CARD` or `BANK_TRANSFER` rails, enforces matching currency and positive minor-unit amounts, and appends immutable `CREDIT_TOP_UP` ledger entries.
   - `LN-03`: Checkout split tender debits available wallet balance first, allocates remaining amount to `cardFallback` then `shoppingCredit`, and fails atomically (`422`) when combined caps fall short.
   - `LN-04`: Instant refund/cancel back to wallet (`CREDIT_REFUND`, `evt.wallet.refunded.v1`).
+  - `LN-15`: Cashback rewards calculate category basis points via `BigInteger` half-up (`<= 50,000` minor-unit per-tx cap), credit `WalletAccount` directly, reject duplicate order grants (`409`), and support bounded `campaignId`-validated clawbacks with explicit shortfall tracking (`clawbackShortfallReceivableMinorUnits`).
+  - `LN-16`: Virtual cards issue with SHA-256 `tokenizedPanHash` + masked PAN, per-tx/daily UTC spend limits, instant freeze, EMV/`TR_QR` (`000201...TR.COM.BKM` + Tag `63` CRC-16/CCITT) authorization with atomic wallet holds & rollback compensation (`502`), wallet-first capture settlement, and broker-ACK Kafka outbox relay.
   - `LN-18`: Turkish consumer-credit compliance computes statutory **BSMV** (`bsmvBps`, configurable statutory default `1500` bps on consumer/shopping interest & fees per Law No. 6802 Art. 33 / Presidential Decision 7345) and **KKDF** (`kkdfBps`, configurable statutory default `1500` bps on consumer/shopping interest per Decree 2010/974), `0` bps for `HOUSING_EXEMPT`, exact kuruş-level `BigInteger` amortization, effective annual percentage rate (**APR** / *Yıllık Maliyet Oranı*), and 14-day statutory withdrawal notice (*Law No. 6502 Art. 24*). Emits `evt.ln.pre-contract-disclosed.v1`.
   - `LN-20`: Cash-flow underwriting computes deterministic `0..1000` creditworthiness score and `APPROVED` / `MANUAL_REVIEW` / `DECLINED` decisioning **strictly from in-family `WalletRepository` (`CREDIT_TOP_UP`, `DEBIT_CHECKOUT`, `CREDIT_REFUND`) and `LoanRepository` (`LoanInstallment`) history** (`t65u`: zero cross-family calls). Fails closed (`403`) on missing wallet-history consent or violated mandate while persisting an audit denial record and `evt.rsk.underwriting-denied.v1`.
   - Cross-cutting: Mandatory 24h `Idempotency-Key` SHA-256 replay/conflict (`409`), `X-Agent-Mandate-ID` spend cap & revocation (`403`), non-zero W3C `traceparent` + CloudEvents headers (`ce_id`, `ce_type`, `traceparent`, `mandateid`).
@@ -84,7 +88,7 @@ flowchart LR
   1. Confirm product-level `BSMV` (`Law No. 6802 Art. 33`) & `KKDF` (`Decree 2010/974`) rates for merchant BNPL / shopping credit vs cash consumer loans.
   2. Confirm `KKDF` exemption on one-time origination/allocation fees under current GIB circulars (`kkdfAppliesToOriginationFee`).
   3. Confirm early-payoff partial `BSMV`/`KKDF` refund rounding policy under Law No. 6502 Art. 27.
-- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`), `ELMS-34` (`LN-18`, `LN-20`).
+- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`), `ELMS-33` (`LN-15/16`), `ELMS-34` (`LN-18`, `LN-20`).
 - **Business-depth rating:** `3 / 5` (preliminary self-assessment) — awaiting `business-architect` & BDAT layer owner review on `2026-12-05`.
 
 ## Reference & Cell-Based Architecture
