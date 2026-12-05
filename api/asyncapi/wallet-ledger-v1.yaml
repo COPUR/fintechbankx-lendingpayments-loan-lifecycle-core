@@ -1,0 +1,194 @@
+asyncapi: 3.0.0
+id: urn:fintechbankx:lending:wallet-ledger:v1
+info:
+  title: Core Banking E-Money Wallet Ledger Events
+  version: 1.0.0
+  description: >-
+    Transactional outbox CloudEvents emitted by the e-money wallet ledger inside the
+    Core Banking Loan / Wallet bounded context (LN-01..LN-04). Zero Open Finance event coupling.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+defaultContentType: application/json
+
+channels:
+  walletOpened:
+    address: evt.acc.account.v1
+    messages:
+      walletOpenedEvent:
+        $ref: '#/components/messages/WalletOpenedEvent'
+  walletToppedUp:
+    address: evt.wallet.topped-up.v1
+    messages:
+      walletToppedUpEvent:
+        $ref: '#/components/messages/WalletToppedUpEvent'
+  walletDebited:
+    address: evt.wallet.debited.v1
+    messages:
+      walletDebitedEvent:
+        $ref: '#/components/messages/WalletDebitedEvent'
+  walletRefunded:
+    address: evt.wallet.refunded.v1
+    messages:
+      walletRefundedEvent:
+        $ref: '#/components/messages/WalletRefundedEvent'
+  walletCreditFailed:
+    address: wallet.credit.failed.v1
+    messages:
+      walletCreditFailedEvent:
+        $ref: '#/components/messages/WalletCreditFailedEvent'
+
+operations:
+  publishWalletOpened:
+    action: send
+    channel:
+      $ref: '#/channels/walletOpened'
+  publishWalletToppedUp:
+    action: send
+    channel:
+      $ref: '#/channels/walletToppedUp'
+  publishWalletDebited:
+    action: send
+    channel:
+      $ref: '#/channels/walletDebited'
+  publishWalletRefunded:
+    action: send
+    channel:
+      $ref: '#/channels/walletRefunded'
+  publishWalletCreditFailed:
+    action: send
+    channel:
+      $ref: '#/channels/walletCreditFailed'
+
+components:
+  messages:
+    WalletOpenedEvent:
+      name: WalletOpenedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/WalletOpenedPayload'
+    WalletToppedUpEvent:
+      name: WalletToppedUpEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/WalletBalanceChangePayload'
+    WalletDebitedEvent:
+      name: WalletDebitedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/WalletDebitedPayload'
+    WalletRefundedEvent:
+      name: WalletRefundedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/WalletBalanceChangePayload'
+    WalletCreditFailedEvent:
+      name: WalletCreditFailedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/WalletCreditFailedPayload'
+
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      required: [ce_id, ce_type, ce_source, ce_time, traceparent]
+      properties:
+        ce_id:
+          type: string
+        ce_type:
+          type: string
+        ce_source:
+          type: string
+        ce_time:
+          type: string
+          format: date-time
+        traceparent:
+          type: string
+        mandateid:
+          type: string
+          description: Present whenever an autonomous agent acts under a delegated mandate
+
+    WalletOpenedPayload:
+      type: object
+      additionalProperties: false
+      required: [walletId, customerRef, kycLevel, currency, status]
+      properties:
+        walletId:
+          type: string
+        customerRef:
+          type: string
+        kycLevel:
+          type: string
+          enum: [BASIC, VERIFIED]
+        currency:
+          type: string
+          enum: [TRY, EUR, USD, AED]
+        status:
+          type: string
+          enum: [ACTIVE]
+
+    WalletBalanceChangePayload:
+      type: object
+      additionalProperties: false
+      required: [walletId, transactionId, amountMinorUnits, balanceAfterMinorUnits, currency, referenceId]
+      properties:
+        walletId:
+          type: string
+        transactionId:
+          type: string
+        amountMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+          enum: [TRY, EUR, USD, AED]
+        referenceId:
+          type: string
+        rail:
+          type: string
+          enum: [CARD, BANK_TRANSFER, REFUND]
+
+    WalletDebitedPayload:
+      type: object
+      additionalProperties: false
+      required: [walletId, orderId, walletDebitedMinorUnits, cardFallbackMinorUnits, shoppingCreditMinorUnits, balanceAfterMinorUnits, currency]
+      properties:
+        walletId:
+          type: string
+        orderId:
+          type: string
+        walletDebitedMinorUnits:
+          type: integer
+          format: int64
+        cardFallbackMinorUnits:
+          type: integer
+          format: int64
+        shoppingCreditMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+
+    WalletCreditFailedPayload:
+      type: object
+      additionalProperties: false
+      required: [walletId, referenceId, reasonCode]
+      properties:
+        walletId:
+          type: string
+        referenceId:
+          type: string
+        reasonCode:
+          type: string
