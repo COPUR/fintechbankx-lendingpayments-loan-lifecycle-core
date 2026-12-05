@@ -30,6 +30,10 @@ public record WalletLedgerEntry(
     public enum EntryType {
         CREDIT_TOP_UP,
         DEBIT_CHECKOUT,
-        CREDIT_REFUND
+        CREDIT_REFUND,
+        CREDIT_CASHBACK,
+        DEBIT_CASHBACK_CLAWBACK,
+        DEBIT_POS_CAPTURE,
+        CREDIT_POS_REFUND
     }
 }

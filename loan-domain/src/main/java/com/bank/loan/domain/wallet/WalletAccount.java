@@ -212,6 +212,137 @@ public class WalletAccount extends AggregateRoot<WalletId> {
         markModified();
     }
 
+    public WalletLedgerEntry creditCashback(
+            String campaignId,
+            String purchaseOrderId,
+            long amountMinorUnits,
+            Currency requestCurrency,
+            Instant now
+    ) {
+        requireActiveAndMatchingCurrency(requestCurrency);
+        String validCampaign = requireNonBlank(campaignId, "Campaign ID");
+        String validOrder = requireNonBlank(purchaseOrderId, "Purchase order ID");
+        requirePositiveAmount(amountMinorUnits, "Cashback amount");
+        Objects.requireNonNull(now, "now must not be null");
+
+        this.balanceMinorUnits = Math.addExact(this.balanceMinorUnits, amountMinorUnits);
+        this.updatedAt = now;
+        markModified();
+
+        WalletLedgerEntry entry = new WalletLedgerEntry(
+                newTransactionId("CBK"),
+                WalletLedgerEntry.EntryType.CREDIT_CASHBACK,
+                amountMinorUnits,
+                this.balanceMinorUnits,
+                this.currency,
+                validOrder,
+                "CASHBACK:" + validCampaign,
+                now);
+        this.entries.add(entry);
+        return entry;
+    }
+
+    public WalletLedgerEntry clawbackCashback(
+            String campaignId,
+            String purchaseOrderId,
+            long amountMinorUnits,
+            Currency requestCurrency,
+            String reason,
+            Instant now
+    ) {
+        requireActiveAndMatchingCurrency(requestCurrency);
+        requireNonBlank(campaignId, "Campaign ID");
+        String validOrder = requireNonBlank(purchaseOrderId, "Purchase order ID");
+        requireNonBlank(reason, "Clawback reason");
+        requirePositiveAmount(amountMinorUnits, "Clawback amount");
+        Objects.requireNonNull(now, "now must not be null");
+
+        if (amountMinorUnits > this.balanceMinorUnits) {
+            throw new IllegalStateException("Insufficient wallet balance for cashback clawback");
+        }
+        this.balanceMinorUnits -= amountMinorUnits;
+        this.updatedAt = now;
+        markModified();
+
+        WalletLedgerEntry entry = new WalletLedgerEntry(
+                newTransactionId("CLW"),
+                WalletLedgerEntry.EntryType.DEBIT_CASHBACK_CLAWBACK,
+                amountMinorUnits,
+                this.balanceMinorUnits,
+                this.currency,
+                validOrder,
+                "CLAWBACK",
+                now);
+        this.entries.add(entry);
+        return entry;
+    }
+
+    public WalletLedgerEntry debitForPosSettlement(
+            String txId,
+            long amountMinorUnits,
+            Currency requestCurrency,
+            String merchantId,
+            String rail,
+            Instant now
+    ) {
+        requireActiveAndMatchingCurrency(requestCurrency);
+        String validTx = requireNonBlank(txId, "Transaction ID");
+        requireNonBlank(merchantId, "Merchant ID");
+        String validRail = requireNonBlank(rail, "POS rail");
+        requirePositiveAmount(amountMinorUnits, "POS settlement amount");
+        Objects.requireNonNull(now, "now must not be null");
+
+        if (amountMinorUnits > this.balanceMinorUnits) {
+            throw new InsufficientWalletFundingException(
+                    "Insufficient wallet balance for POS capture " + validTx);
+        }
+        this.balanceMinorUnits -= amountMinorUnits;
+        this.updatedAt = now;
+        markModified();
+
+        WalletLedgerEntry entry = new WalletLedgerEntry(
+                newTransactionId("POS"),
+                WalletLedgerEntry.EntryType.DEBIT_POS_CAPTURE,
+                amountMinorUnits,
+                this.balanceMinorUnits,
+                this.currency,
+                validTx,
+                validRail,
+                now);
+        this.entries.add(entry);
+        return entry;
+    }
+
+    public WalletLedgerEntry creditPosRollbackCompensation(
+            String txId,
+            long amountMinorUnits,
+            Currency requestCurrency,
+            String reason,
+            Instant now
+    ) {
+        requireActiveAndMatchingCurrency(requestCurrency);
+        String validTx = requireNonBlank(txId, "Transaction ID");
+        requireNonBlank(reason, "Compensation reason");
+        requirePositiveAmount(amountMinorUnits, "Compensation amount");
+        Objects.requireNonNull(now, "now must not be null");
+
+        this.balanceMinorUnits = Math.addExact(this.balanceMinorUnits, amountMinorUnits);
+        this.updatedAt = now;
+        markModified();
+
+        WalletLedgerEntry entry = new WalletLedgerEntry(
+                newTransactionId("CMP"),
+                WalletLedgerEntry.EntryType.CREDIT_POS_REFUND,
+                amountMinorUnits,
+                this.balanceMinorUnits,
+                this.currency,
+                validTx,
+                "POS_COMPENSATION",
+                now);
+        this.entries.add(entry);
+        return entry;
+    }
+
     private void requireActiveAndMatchingCurrency(Currency requestCurrency) {
         if (this.status != WalletStatus.ACTIVE) {
             throw new IllegalStateException("Wallet must be ACTIVE for ledger operations, current: " + this.status);

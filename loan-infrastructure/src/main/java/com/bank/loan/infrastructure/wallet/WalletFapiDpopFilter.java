@@ -60,7 +60,13 @@ public class WalletFapiDpopFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = request.getRequestURI();
-        return uri == null || !uri.startsWith("/api/v1/wallets");
+        if (uri == null) {
+            return true;
+        }
+        return !(uri.startsWith("/api/v1/wallets")
+                || uri.startsWith("/api/v1/cashback")
+                || uri.startsWith("/api/v1/virtual-cards")
+                || uri.startsWith("/api/v1/pos-payments"));
     }
 
     @Override

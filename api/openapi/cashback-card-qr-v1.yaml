@@ -1,0 +1,764 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: Core Banking Cashback Rewards, Virtual Card & POS QR API
+  version: 1.0.0
+  summary: >-
+    In-family cashback reward earn/clawback to e-money wallet (LN-15) and virtual card issuing,
+    freeze, and EMV/TR-QR POS payment authorization and capture (LN-16).
+  description: >-
+    Implements LN-15 and LN-16 strictly inside the Core Banking Loan / Wallet bounded context
+    (t65u) on top of the ELMS-30 e-money wallet ledger with zero Open Finance or cross-family
+    dependencies. Requires FAPI 2.0 Bearer/DPoP JWT, X-FAPI-Interaction-ID UUID, non-zero W3C
+    traceparent, Idempotency-Key (24h replay / 409 conflict), and optional X-Agent-Mandate-ID.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://api.corebanking.internal.example
+    description: Core Banking Loan / Wallet / Card / POS internal gateway
+tags:
+  - name: CashbackRewards
+    description: Campaign cashback reward earn and clawback linked to e-money wallet (LN-15)
+  - name: VirtualCards
+    description: Tokenized virtual card issuing and lifecycle freeze (LN-16)
+  - name: PosPayments
+    description: EMV contactless and TR-QR POS authorization, capture, and compensation (LN-16)
+
+paths:
+  /api/v1/cashback/earn:
+    post:
+      tags:
+        - CashbackRewards
+      summary: Calculate campaign cashback and credit wallet ledger (LN-15)
+      operationId: earnCashbackReward
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EarnCashbackRequest'
+      responses:
+        '201':
+          description: Cashback computed and credited to wallet ledger
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CashbackRewardResponse'
+        '200':
+          description: Idempotent replay of an earlier cashback earn command
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CashbackRewardResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/cashback/clawback:
+    post:
+      tags:
+        - CashbackRewards
+      summary: Claw back previously credited cashback upon return or cancellation (LN-15)
+      operationId: clawbackCashbackReward
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClawbackCashbackRequest'
+      responses:
+        '200':
+          description: Cashback clawed back from wallet ledger
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CashbackRewardResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/virtual-cards:
+    post:
+      tags:
+        - VirtualCards
+      summary: Issue a tokenized virtual card backed by an active e-money wallet (LN-16)
+      operationId: issueVirtualCard
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IssueVirtualCardRequest'
+      responses:
+        '201':
+          description: Virtual card issued with hashed tokenized PAN
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualCardResponse'
+        '200':
+          description: Idempotent replay of virtual card issuance
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualCardResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/virtual-cards/{cardId}/freeze:
+    post:
+      tags:
+        - VirtualCards
+      summary: Freeze a virtual card and suspend its EMV token cleanly (LN-16)
+      operationId: freezeVirtualCard
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+        - $ref: '#/components/parameters/CardIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FreezeVirtualCardRequest'
+      responses:
+        '200':
+          description: Virtual card frozen
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VirtualCardResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+
+  /api/v1/pos-payments/authorize:
+    post:
+      tags:
+        - PosPayments
+      summary: Authorize EMV card or TR-QR POS payment against virtual card and wallet (LN-16)
+      operationId: authorizePosPayment
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuthorizePosPaymentRequest'
+      responses:
+        '201':
+          description: POS payment authorized cleanly
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PosPaymentResponse'
+        '200':
+          description: Idempotent replay of POS authorization
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PosPaymentResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/pos-payments/{txId}/capture:
+    post:
+      tags:
+        - PosPayments
+      summary: Capture authorized POS transaction from wallet or compensate cleanly on acquirer failure
+      operationId: capturePosPayment
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+        - $ref: '#/components/parameters/TxIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CapturePosPaymentRequest'
+      responses:
+        '200':
+          description: POS transaction captured and wallet debited
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PosPaymentResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+        '502':
+          $ref: '#/components/responses/ProblemBadGateway'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    dpopAuth:
+      type: apiKey
+      in: header
+      name: DPoP
+  parameters:
+    Authorization:
+      name: Authorization
+      in: header
+      required: true
+      schema:
+        type: string
+    DPoP:
+      name: DPoP
+      in: header
+      required: true
+      schema:
+        type: string
+    InteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      name: traceparent
+      in: header
+      required: true
+      schema:
+        type: string
+        pattern: '^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}$'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 64
+        pattern: '^[a-zA-Z0-9_-]{16,64}$'
+    AgentMandateId:
+      name: X-Agent-Mandate-ID
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    CardIdPath:
+      name: cardId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 64
+    TxIdPath:
+      name: txId
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 3
+        maxLength: 64
+
+  headers:
+    InteractionId:
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      schema:
+        type: string
+
+  responses:
+    ProblemBadRequest:
+      description: Invalid headers or malformed request
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemUnauthorized:
+      description: Missing or invalid Bearer/DPoP token
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemForbidden:
+      description: Insufficient roles or mandate rejection
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemNotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemConflict:
+      description: Idempotency payload mismatch or incompatible state
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemUnprocessable:
+      description: Domain rule violation (frozen card/wallet, cap exceeded, insufficient balance)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemBadGateway:
+      description: POS settlement failure after rollback compensation
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+  schemas:
+    CampaignCategory:
+      type: string
+      enum: [GROCERY, ELECTRONICS, EV_MARKETPLACE, GENERAL]
+    CardStatus:
+      type: string
+      enum: [ACTIVE, FROZEN, TERMINATED]
+    PosRail:
+      type: string
+      enum: [EMV_CARD, TR_QR]
+    PosTransactionStatus:
+      type: string
+      enum: [AUTHORIZED, CAPTURED, ROLLED_BACK_COMPENSATED]
+    EarnCashbackRequest:
+      type: object
+      additionalProperties: false
+      required: [walletId, campaignId, purchaseOrderId, purchaseAmountMinorUnits, currency, category]
+      properties:
+        walletId:
+          type: string
+          minLength: 3
+          maxLength: 64
+        campaignId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        purchaseOrderId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        purchaseAmountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        category:
+          $ref: '#/components/schemas/CampaignCategory'
+    ClawbackCashbackRequest:
+      type: object
+      additionalProperties: false
+      required: [walletId, campaignId, purchaseOrderId, clawbackAmountMinorUnits, currency, reason]
+      properties:
+        walletId:
+          type: string
+          minLength: 3
+          maxLength: 64
+        campaignId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        purchaseOrderId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        clawbackAmountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 160
+    CashbackRewardResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - rewardTxId
+        - walletId
+        - campaignId
+        - purchaseOrderId
+        - rewardMinorUnits
+        - remainingOrderRewardMinorUnits
+        - walletBalanceAfterMinorUnits
+        - currency
+        - rateBps
+        - outboxEventId
+        - occurredAt
+      properties:
+        rewardTxId:
+          type: string
+        walletId:
+          type: string
+        campaignId:
+          type: string
+        purchaseOrderId:
+          type: string
+        rewardMinorUnits:
+          type: integer
+          format: int64
+        remainingOrderRewardMinorUnits:
+          type: integer
+          format: int64
+        walletBalanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        rateBps:
+          type: integer
+        outboxEventId:
+          type: string
+        occurredAt:
+          type: string
+          format: date-time
+    IssueVirtualCardRequest:
+      type: object
+      additionalProperties: false
+      required: [walletId, cardholderAlias, perTxLimitMinorUnits, dailyLimitMinorUnits]
+      properties:
+        walletId:
+          type: string
+          minLength: 3
+          maxLength: 64
+        cardholderAlias:
+          type: string
+          minLength: 2
+          maxLength: 64
+        perTxLimitMinorUnits:
+          type: integer
+          format: int64
+          minimum: 100
+        dailyLimitMinorUnits:
+          type: integer
+          format: int64
+          minimum: 100
+    FreezeVirtualCardRequest:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 160
+    VirtualCardResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - cardId
+        - walletId
+        - customerRef
+        - cardholderAlias
+        - tokenizedPanHash
+        - maskedPan
+        - currency
+        - perTxLimitMinorUnits
+        - dailyLimitMinorUnits
+        - dailySpentMinorUnits
+        - status
+        - emvTokenStatus
+        - updatedAt
+      properties:
+        cardId:
+          type: string
+        walletId:
+          type: string
+        customerRef:
+          type: string
+        cardholderAlias:
+          type: string
+        tokenizedPanHash:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        maskedPan:
+          type: string
+        currency:
+          type: string
+        perTxLimitMinorUnits:
+          type: integer
+          format: int64
+        dailyLimitMinorUnits:
+          type: integer
+          format: int64
+        dailySpentMinorUnits:
+          type: integer
+          format: int64
+        status:
+          $ref: '#/components/schemas/CardStatus'
+        emvTokenStatus:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    AuthorizePosPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [cardId, merchantId, terminalId, mcc, rail, amountMinorUnits, currency]
+      properties:
+        cardId:
+          type: string
+          minLength: 3
+          maxLength: 64
+        merchantId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        terminalId:
+          type: string
+          minLength: 2
+          maxLength: 64
+        mcc:
+          type: string
+          pattern: '^[0-9]{4}$'
+        rail:
+          $ref: '#/components/schemas/PosRail'
+        qrPayload:
+          type: ['string', 'null']
+          maxLength: 512
+        amountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          type: string
+          pattern: '^[A-Z]{3}$'
+    CapturePosPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [captureAmountMinorUnits, settlementRef]
+      properties:
+        captureAmountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        settlementRef:
+          type: string
+          minLength: 3
+          maxLength: 64
+    PosPaymentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - txId
+        - cardId
+        - walletId
+        - merchantId
+        - terminalId
+        - rail
+        - authorizedAmountMinorUnits
+        - capturedAmountMinorUnits
+        - currency
+        - status
+        - compensationReason
+        - outboxEventId
+        - updatedAt
+      properties:
+        txId:
+          type: string
+        cardId:
+          type: string
+        walletId:
+          type: string
+        merchantId:
+          type: string
+        terminalId:
+          type: string
+        rail:
+          $ref: '#/components/schemas/PosRail'
+        authorizedAmountMinorUnits:
+          type: integer
+          format: int64
+        capturedAmountMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          type: string
+        status:
+          $ref: '#/components/schemas/PosTransactionStatus'
+        compensationReason:
+          type: ['string', 'null']
+        outboxEventId:
+          type: string
+        updatedAt:
+          type: string
+          format: date-time
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail, code]
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        code:
+          type: string
