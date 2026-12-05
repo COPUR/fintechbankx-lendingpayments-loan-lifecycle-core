@@ -195,6 +195,13 @@ class WalletLedgerServiceTest {
         public boolean existsById(WalletId walletId) {
             return store.containsKey(walletId.getValue());
         }
+
+        @Override
+        public List<WalletAccount> findByCustomerId(com.bank.shared.kernel.domain.CustomerId customerId) {
+            return store.values().stream()
+                    .filter(w -> customerId.equals(w.getCustomerId()))
+                    .toList();
+        }
     }
 
     private static final class InMemOutbox implements WalletOutboxPort {

@@ -47,7 +47,8 @@ jacoco {
 def loanInfrastructureCoverageIncludes = [
     'com/bank/loan/infrastructure/external/**',
     'com/bank/loan/infrastructure/web/LoanController*',
-    'com/bank/loan/infrastructure/wallet/**'
+    'com/bank/loan/infrastructure/wallet/**',
+    'com/bank/loan/infrastructure/compliance/**'
 ]
 
 jacocoTestReport {
