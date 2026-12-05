@@ -74,7 +74,7 @@ public class JwtWalletAccessTokenVerifier implements WalletAccessTokenVerifier {
         }
 
         return new WalletAccessTokenClaims(
-                subject, Collections.unmodifiableSet(roles), Optional.ofNullable(jkt));
+                subject, Collections.unmodifiableSet(new LinkedHashSet<>(roles)), Optional.ofNullable(jkt));
     }
 
     private static String extractToken(String header) {

@@ -1,0 +1,278 @@
+asyncapi: 3.0.0
+id: urn:fintechbankx:lending:credit-compliance-underwriting:v1
+info:
+  title: Turkish Consumer-Credit Compliance & Cash-Flow Underwriting Events
+  version: 1.0.0
+  description: >-
+    Transactional outbox CloudEvents emitted for Turkish consumer-credit BSMV/KKDF/APR
+    pre-contract disclosures (LN-18) and in-family cash-flow underwriting assessments (LN-20).
+    Zero cross-family event coupling.
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+
+defaultContentType: application/json
+
+channels:
+  preContractDisclosed:
+    address: evt.ln.pre-contract-disclosed.v1
+    messages:
+      preContractDisclosedEvent:
+        $ref: '#/components/messages/PreContractDisclosedEvent'
+  cashFlowUnderwritingCompleted:
+    address: evt.rsk.risk.v1
+    messages:
+      cashFlowUnderwritingCompletedEvent:
+        $ref: '#/components/messages/CashFlowUnderwritingCompletedEvent'
+  cashFlowUnderwritingDenied:
+    address: evt.rsk.underwriting-denied.v1
+    messages:
+      cashFlowUnderwritingDeniedEvent:
+        $ref: '#/components/messages/CashFlowUnderwritingDeniedEvent'
+
+operations:
+  publishPreContractDisclosed:
+    action: send
+    channel:
+      $ref: '#/channels/preContractDisclosed'
+  publishCashFlowUnderwritingCompleted:
+    action: send
+    channel:
+      $ref: '#/channels/cashFlowUnderwritingCompleted'
+  publishCashFlowUnderwritingDenied:
+    action: send
+    channel:
+      $ref: '#/channels/cashFlowUnderwritingDenied'
+
+components:
+  messages:
+    PreContractDisclosedEvent:
+      name: PreContractDisclosedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/PreContractDisclosedPayload'
+    CashFlowUnderwritingCompletedEvent:
+      name: CashFlowUnderwritingCompletedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/CashFlowUnderwritingPayload'
+    CashFlowUnderwritingDeniedEvent:
+      name: CashFlowUnderwritingDeniedEvent
+      headers:
+        $ref: '#/components/schemas/CloudEventsHeaders'
+      payload:
+        $ref: '#/components/schemas/CashFlowUnderwritingDeniedPayload'
+
+  schemas:
+    CloudEventsHeaders:
+      type: object
+      additionalProperties: false
+      required:
+        - ce_id
+        - ce_type
+        - ce_source
+        - ce_time
+        - ce_subject
+        - traceparent
+        - dataclass
+        - tenant_id
+      properties:
+        ce_id:
+          type: string
+          minLength: 8
+        ce_type:
+          type: string
+          enum:
+            - evt.ln.pre-contract-disclosed.v1
+            - evt.rsk.risk.v1
+            - evt.rsk.underwriting-denied.v1
+        ce_source:
+          type: string
+          const: urn:bank:svc-ln-loan-lifecycle:compliance-underwriting
+        ce_time:
+          type: string
+          format: date-time
+        ce_subject:
+          type: string
+          minLength: 3
+        traceparent:
+          type: string
+          pattern: '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'
+        mandateid:
+          type: string
+        dataclass:
+          type: string
+          const: pseudonymous
+        tenant_id:
+          type: string
+          minLength: 2
+
+    PreContractDisclosedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - disclosureId
+        - customerRef
+        - loanPurpose
+        - currency
+        - principalMinor
+        - termMonths
+        - nominalMonthlyRateBps
+        - effectiveAnnualPercentageRateBps
+        - bsmvBps
+        - kkdfBps
+        - totalInterestMinor
+        - totalBsmvMinor
+        - totalKkdfMinor
+        - originationFeeMinor
+        - originationFeeBsmvMinor
+        - totalRepaymentMinor
+        - withdrawalRightsDays
+      properties:
+        disclosureId:
+          type: string
+        customerRef:
+          type: string
+        loanPurpose:
+          type: string
+          enum:
+            - CONSUMER_CASH
+            - SHOPPING_CREDIT
+            - HOUSING_EXEMPT
+        currency:
+          type: string
+          const: TRY
+        principalMinor:
+          type: integer
+          format: int64
+        termMonths:
+          type: integer
+          format: int32
+        nominalMonthlyRateBps:
+          type: integer
+          format: int32
+        effectiveAnnualPercentageRateBps:
+          type: integer
+          format: int32
+        bsmvBps:
+          type: integer
+          format: int32
+        kkdfBps:
+          type: integer
+          format: int32
+        totalInterestMinor:
+          type: integer
+          format: int64
+        totalBsmvMinor:
+          type: integer
+          format: int64
+        totalKkdfMinor:
+          type: integer
+          format: int64
+        originationFeeMinor:
+          type: integer
+          format: int64
+        originationFeeBsmvMinor:
+          type: integer
+          format: int64
+        totalRepaymentMinor:
+          type: integer
+          format: int64
+        withdrawalRightsDays:
+          type: integer
+          format: int32
+
+    CashFlowUnderwritingPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - assessmentId
+        - customerRef
+        - currency
+        - requestedPrincipalMinor
+        - cashFlowScore
+        - scoreBand
+        - decision
+        - maxEligibleMonthlyInstallmentMinor
+        - recommendedMaxPrincipalMinor
+        - netMonthlyCashFlowMinor
+        - overdueInstallmentCount
+        - reasonCodes
+      properties:
+        assessmentId:
+          type: string
+        customerRef:
+          type: string
+        currency:
+          type: string
+          const: TRY
+        requestedPrincipalMinor:
+          type: integer
+          format: int64
+        cashFlowScore:
+          type: integer
+          format: int32
+        scoreBand:
+          type: string
+          enum:
+            - PRIME
+            - NEAR_PRIME
+            - THIN_FILE_ELIGIBLE
+            - HIGH_RISK
+            - INSUFFICIENT_DATA
+        decision:
+          type: string
+          enum:
+            - APPROVED
+            - MANUAL_REVIEW
+            - DECLINED
+        maxEligibleMonthlyInstallmentMinor:
+          type: integer
+          format: int64
+        recommendedMaxPrincipalMinor:
+          type: integer
+          format: int64
+        netMonthlyCashFlowMinor:
+          type: integer
+          format: int64
+        overdueInstallmentCount:
+          type: integer
+          format: int32
+        reasonCodes:
+          type: array
+          items:
+            type: string
+
+    CashFlowUnderwritingDeniedPayload:
+      type: object
+      additionalProperties: false
+      required:
+        - assessmentId
+        - customerRef
+        - currency
+        - requestedPrincipalMinor
+        - decision
+        - denialCode
+        - reasonCodes
+      properties:
+        assessmentId:
+          type: string
+        customerRef:
+          type: string
+        currency:
+          type: string
+          const: TRY
+        requestedPrincipalMinor:
+          type: integer
+          format: int64
+        decision:
+          type: string
+          const: DECLINED
+        denialCode:
+          type: string
+        reasonCodes:
+          type: array
+          items:
+            type: string
