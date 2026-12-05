@@ -1,78 +1,95 @@
 # fintechbankx-lendingpayments-loan-lifecycle-core
 
-Bu repository, FinTechBankX DDD/EDA dönüşümünde **svc-ln-loan-lifecycle** servis yetkinliğinin kaynak kodunu, kontratlarını ve operasyonel guardrail'lerini içerir.
+Core Banking Loan Lifecycle and E-Money Wallet Ledger service (`svc-ln-loan-lifecycle`) for the FinTechBankX `LEND` domain family, delivering DDD/Hexagonal domain authority, contract-first OpenAPI 3.1 / AsyncAPI 3.0 interfaces, FAPI 2.0 interaction/idempotency controls, and transactional CloudEvents outbox publishing.
 
-## Sorumluluk ve Sahiplik
-| Alan | Değer |
-|---|---|
-| Organizasyon Modeli | Spotify Model (Tribe/Squad) |
-| Tribe | Lending & Payments Tribe |
-| Squad | Loan Lifecycle Squad |
-| Repo Kümesi (Capability) | lending |
-| Service ID | svc-ln-loan-lifecycle |
-| Bounded Context | loan_lifecycle |
-| Wave | 3 |
-| Mimari Yaklaşım | DDD + Hexagonal + Event-Driven |
+## 1. Point of View and value pitch
 
-## Sorumluluk Sınırları
-- Bu repo kendi bounded context domain modelinin tek yetkili sahibidir.
-- Domain kuralları altyapıdan bağımsız tutulur; entegrasyonlar port/adapter katmanında yönetilir.
-- API/Event kontratları geriye dönük uyumluluk kontrolleri ile korunur.
-- Güvenlik guardrail'leri (mTLS, token doğrulama, idempotency, log hijyeni) CI/CD ile zorlanır.
+- **Point of view:** This repository is the authoritative bounded-context implementation for Lending & Payments Squad (`elms-lending`, `svc-ln-loan-lifecycle`) covering loan origination/lifecycle (`LN-*`) and the in-family E-Money Wallet Ledger (`LN-01..04`). It enforces strict single-family autonomy with zero runtime or event coupling to external bounded contexts such as Open Finance.
+- **Business value:** Enables verified retail customers and mandate-bounded digital shopping/checkout journeys to open TRY/multi-currency e-money wallets, fund balances instantaneously via in-family card or bank-transfer rails, split checkout payments seamlessly across wallet balance + card fallback + shopping credit, and settle instant merchant refunds with deterministic ledger integrity.
+- **Product value:** Consuming checkout, merchant settlement, and agent-assisted shopping experiences gain idempotent REST commands, integer minor-unit monetary accuracy, instant split-tender orchestration, and traceable W3C `traceparent` + CloudEvents auditability without cross-context shared databases.
 
-## Kapsam
-### In Scope
-- loan_lifecycle bağlamına ait uygulama kodu, testler ve otomasyon.
-- Bu servise ait OpenAPI/AsyncAPI veya şema artefaktları.
-- Bu servisin çalışma zamanı operasyonları (gözlemlenebilirlik, release, rollback).
+## 2. Exposed services and contracts
 
-### Out of Scope
-- Diğer bounded context'lerin iş kuralları ve veri sahipliği.
-- Paylaşımlı DB anti-pattern'i; cross-context doğrudan tablo erişimi.
-- Platform dışı gizli bilgi/anahtar yönetimi (merkezi policy dışında local hardcode).
+The table below reflects [`api-manifest.yaml`](api-manifest.yaml) (`svc-ln-loan-lifecycle`). CI validates contract compliance, FAPI/DPoP security schemes, and OpenAPI compatibility on every PR.
 
-## Mühendislik Standartları
-- **TDD öncelikli** geliştirme, birim test + entegrasyon testi.
-- **Clean Architecture**: Domain katmanı framework bağımsız.
-- **12-Factor** ve environment-driven configuration.
-- **FAPI odaklı güvenlik** (OIDC/OAuth2, mTLS, DPoP gereksinimleri ilgili servislerde).
-- **PII güvenliği**: loglarda maskeleme, secret'ların source/env içine yazılmaması.
+| Service | Interface (REST / event / MCP) | Version | Exposure (public / partner / internal) | Spec (Swagger / OpenAPI / AsyncAPI / MCP) | ASP catalog |
+|---|---|---|---|---|---|
+| `loan-context` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/loan-context.yaml`](api/openapi/loan-context.yaml) | `lend-loan-context` (ASP sync pending `PLT-76`) |
+| `wallet-ledger` | REST (`OpenAPI 3.1`) | `1.0.0` | `internal` | [`api/openapi/wallet-ledger-v1.yaml`](api/openapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger` (ASP sync pending `PLT-76`) |
+| `wallet-ledger-events` | Event (`AsyncAPI 3.0`) | `1.0.0` | `internal` | [`api/asyncapi/wallet-ledger-v1.yaml`](api/asyncapi/wallet-ledger-v1.yaml) | `lend-wallet-ledger-events` (ASP sync pending `PLT-76`) |
 
-## Branching ve Release Akışı
-- Uzun ömürlü branch'ler: `main`, `dev`, `staging`, `local`.
-- Feature branch kuralı: `codex/<kisa-aciklama>`.
-- Release yaklaşımı: PR + required status checks + tag tabanlı sürümleme.
+## 3. ASP registration (Api-Souq-Plus)
 
-## Dokümantasyon ve Referanslar
+- **Manifest:** [`api-manifest.yaml`](api-manifest.yaml) (in-repo canonical service manifest).
+- **Last registered:** Pending centralized `PLT-76` GitHub App rollout — contracts and `api-manifest.yaml` are staged in-repo; no bulk push to `COPUR/Api-Souq-Plus` is performed from this PR.
+- **How it stays current:** Once `PLT-76` automation is enabled for `LEND`, pushes to `main` and release tags will synchronize `api-manifest.yaml` and OpenAPI 3.1 / AsyncAPI 3.0 specs idempotently to the `COPUR/Api-Souq-Plus` catalog.
+
+## 4. Architecture Vision (BDAT)
+
+- **Vision last reviewed:** `2026-12-05 Europe/Istanbul` — Business: `business-architect` (requested); Data: `data-architect` (requested); Application: `application-architect`; Technology: `technology-architect` (requested); Pipeline: `cicd-devsecops` (requested). Next review due `2027-03-05`.
+- **ADRs and diagrams:** Core Architecture & Cell Plan in [`docs/architecture/CELL_BASED_ARCHITECTURE_IMPLEMENTATION_PLAN.md`](docs/architecture/CELL_BASED_ARCHITECTURE_IMPLEMENTATION_PLAN.md).
+
+```mermaid
+flowchart LR
+    Client["Checkout / Agent Channel (DPoP + FAPI + Mandate)"] -->|"REST + Idempotency-Key + traceparent"| API["WalletController (loan-infrastructure)"]
+    API -->|"Validates & Orchestrates"| App["WalletLedgerService (loan-application)"]
+    App -->|"Enforces Invariants"| Dom["WalletAccount Aggregate (loan-domain)"]
+    App -->|"Mandate Caps & Revocation"| Mandate["WalletMandatePort"]
+    App -->|"24h Replay / Conflict Guard"| Idem["WalletIdempotencyPort"]
+    App -->|"Persist Aggregate"| Repo["WalletRepository"]
+    App -->|"Transactional CloudEvents Outbox"| Outbox["KafkaWalletOutboxAdapter"]
+    Outbox -->|"ce_id, ce_type, traceparent, mandateid"| Kafka["Kafka Topics: evt.acc.account.v1 / evt.wallet.*"]
+```
+
+### 4.1 Business (owner: business-architect)
+
+- **Current state:** Supports `LN-01..04` e-money wallet capabilities: KYC-verified (`VERIFIED`) wallet opening, top-up exclusively over in-family `CARD` and `BANK_TRANSFER` rails, deterministic split-tender checkout funding (`wallet -> card fallback -> shopping credit`) with atomic fail-fast on insufficient combined funding, and instant refund crediting back to wallet balance, alongside core loan lifecycle capabilities.
+- **Target vision:** Full `LEND` capability coverage (`LN-01..20`) where loan origination, instant shopping credit, e-money wallet ledger, and collection states operate seamlessly inside a cell-resilient bounded context with autonomous agent mandate guardrails (`LN-J1`).
+- **Gaps:** External Open Finance payment initiation rails remain intentionally decoupled outside this bounded context; persistent RDBMS outbox relay & scheduled mandate expiry reconciliation remain open for subsequent hardening cards.
+
+### 4.2 Data (owner: data-architect)
+
+- **Current state:** Owns `WalletAccount` aggregate, immutable `WalletLedgerEntry` append-only records (`CREDIT_TOP_UP`, `DEBIT_CHECKOUT`, `CREDIT_REFUND`), `SplitTenderAllocation`, and loan domain entities using integer minor-unit `long` amounts + ISO 4217 currency. Zero PII in logs or outbox headers (`customerRef` pseudonymous reference only; KVKK/GDPR data minimization). Publishes AsyncAPI 3.0 CloudEvents (`evt.acc.account.v1`, `evt.wallet.topped-up.v1`, `evt.wallet.debited.v1`, `evt.wallet.refunded.v1`, `wallet.credit.failed.v1`).
+- **Target vision:** PostgreSQL-backed double-entry ledger tables + transactional outbox table with schema-registry-backed Avro/JSON Schema evolution and KVKK retention/erasure automation.
+- **Gaps:** Flyway PostgreSQL DDL migration for wallet ledger & outbox tables and Debezium/poller relay implementation tracked for persistence follow-up wave.
+
+### 4.3 Application (owner: application-architect)
+
+- **Current state:** Strict Hexagonal / Clean Architecture across `shared-kernel`, `loan-domain`, `loan-application`, and `loan-infrastructure` enforced by ArchUnit tests (`LoanDomainArchitectureTest`, `LoanApplicationArchitectureTest`) and boundary tests (`WalletContractsAndBoundaryTest`). API-first REST (`WalletController` returning typed records and RFC 9457 `application/problem+json` via `WalletProblemAdvice`), mandatory `Idempotency-Key` (`^[a-zA-Z0-9_-]{16,64}$`), W3C `traceparent`, `X-FAPI-Interaction-ID`, and optional `X-Agent-Mandate-ID` spend-cap/revocation checks.
+- **Target vision:** Full OpenAPI 3.1 + AsyncAPI 3.0 contract-driven generation/linting, >85% unit/slice/contract coverage across all modules, and consumer-driven contract verification across `LEND` consumers.
+- **Gaps:** Production Kafka/PostgreSQL Spring profile wiring and end-to-end Testcontainers wallet IT slice planned in next implementation wave.
+
+### 4.4 Technology (owner: technology-architect; cicd-devsecops for the pipeline)
+
+- **Current state:** Java 23 toolchain, Gradle 9.x multi-module build, Spring Boot `3.3.6`, MapStruct `1.6.3`, ArchUnit `1.4.1`, JaCoCo `0.8.14` enforcing `>= 85%` line coverage across `loan-domain`, `loan-application`, and `loan-infrastructure`. CI enforces Redocly OpenAPI 3.1 lint, `oasdiff` breaking-change checks, FAPI/DPoP contract guard, controller typed-DTO checks, local-path/secret hygiene scans, `gitleaks`, and `cvedetector-scan`. Zero hardcoded secrets (environment/vault-driven config only).
+- **Target vision:** Cell-isolated Kubernetes deployment with mTLS/SPIFFE workload identity, OTel trace/metrics export (`p95 < 300ms`), signed container images, and automated DevSecOps promotion gates.
+- **Gaps:** Helm/ArgoCD manifests and live Kafka cluster integration tests are staged outside this core service repo.
+
+## 5. Domain position, rules, KPIs and compliance
+
+- **Domain position:** `LEND` / `Core Banking Loan & Wallet` / `svc-ln-loan-lifecycle`. Upstream/downstream neighbors communicate exclusively via OpenAPI 3.1 commands and AsyncAPI 3.0 CloudEvents (`Published Language`); zero shared DB tables and zero Open Finance runtime dependencies.
+- **Key business rules:**
+  - `LN-01`: Wallet opening requires `kycLevel == VERIFIED`; initial balance is `0` minor units in a single wallet currency.
+  - `LN-02`: Top-up accepts strictly in-family `CARD` or `BANK_TRANSFER` rails, enforces matching currency and positive minor-unit amounts, and appends immutable `CREDIT_TOP_UP` ledger entries.
+  - `LN-03`: Checkout split tender debits available wallet balance first, allocates remaining amount to `cardFallback` then `shoppingCredit`, and fails atomically (`422`) when combined caps fall short.
+  - `LN-04`: Instant refund credits `ACTIVE` wallets only, appends `CREDIT_REFUND`, and emits `evt.wallet.refunded.v1`.
+  - Cross-cutting: Mandatory `Idempotency-Key` replay/conflict (`409`), `X-Agent-Mandate-ID` spend cap & revocation (`403`), W3C `traceparent` + CloudEvents headers (`ce_id`, `ce_type`, `traceparent`, `mandateid`).
+- **KPIs:** Ledger command `p95 < 300ms`, idempotency conflict integrity `100%`, unit/contract line coverage `>= 85%`, zero cross-context leakage.
+- **Regulatory notes:** Built for KVKK/GDPR data minimization (no PII in events/logs), FAPI 2.0 interaction traceability (`X-FAPI-Interaction-ID` + `DPoP`), and RFC 9457 structured error payloads; formal regulatory sign-off remains subject to compliance gate.
+- **Requirements:** Kaneo `ELMS-30` (`LN-01..04`).
+- **Business-depth rating:** `3 / 5` (preliminary self-assessment) — awaiting `business-architect` & BDAT layer owner review on `2026-12-05`.
+
+## Reference & Cell-Based Architecture
+
+- [Repository Documentation](./docs)
+- [Contributing Guide](CONTRIBUTING.md)
 - [Enterprise Architecture Hub](https://github.com/COPUR/fintechbankx-governance-architecture-enablement-enterprise-architecture)
-- [Secure Microservices Architecture](https://github.com/COPUR/fintechbankx-governance-architecture-enablement-enterprise-architecture/blob/main/docs/architecture/overview/SECURE_MICROSERVICES_ARCHITECTURE.md)
-- [Service Data Ownership Matrix](https://github.com/COPUR/fintechbankx-governance-architecture-enablement-enterprise-architecture/blob/main/docs/enterprisearchitecture/implementation-development/SERVICE_DATA_OWNERSHIP_MATRIX.md)
-- [Service API Contracts Index](https://github.com/COPUR/fintechbankx-governance-architecture-enablement-enterprise-architecture/blob/main/docs/enterprisearchitecture/implementation-development/SERVICE_API_CONTRACTS_INDEX.md)
-- [Transformation Plan](https://github.com/COPUR/fintechbankx-governance-architecture-enablement-enterprise-architecture/blob/main/docs/enterprisearchitecture/implementation-development/MICROSERVICES_TRANSFORMATION_PLAN.md)
-- [Capability Map (PUML)](https://github.com/COPUR/fintechbankx-governance-architecture-enablement-enterprise-architecture/blob/main/docs/puml/service-mesh/enterprise-capability-map.puml)
-- [Bu Repo Dokümantasyonu](./docs)
-
-## Güvenlik ve Uyumluluk Notları
-- Gerçek secret değerleri repo veya `.env` içinde tutulmaz.
-- Secret üretim/rotasyon olayları merkezi log/SIEM'e taşınır.
-- CI pipeline, anonimlik ve local-path sızıntısı kontrollerini bloklayıcı olarak çalıştırır.
-
-## Katkı
-- Katkı süreci için `CONTRIBUTING.md` ve squad runbook'ları izlenmelidir.
-- PR'larda mimari kararlar ADR veya backlog referansı ile ilişkilendirilmelidir.
-
-## Cell-Based Architecture
-
-This repository participates in the FinTechBankX cell-based resilience program.
-
-- Plan: \
-- Backlog: \
 
 <!-- cell-architecture-start -->
 ## Cell-Based Architecture
 
 This repository participates in the FinTechBankX cell-based resilience program.
 
-- Plan: docs/architecture/CELL_BASED_ARCHITECTURE_IMPLEMENTATION_PLAN.md
-- Backlog: docs/project-management/CELL_ARCHITECTURE_BACKLOG_BOARD.md
+- Plan: [Cell-Based Architecture Implementation Plan](docs/architecture/CELL_BASED_ARCHITECTURE_IMPLEMENTATION_PLAN.md)
+- Backlog: [Cell Architecture Backlog Board](docs/project-management/CELL_ARCHITECTURE_BACKLOG_BOARD.md)
 <!-- cell-architecture-end -->

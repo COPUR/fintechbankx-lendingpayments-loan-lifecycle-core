@@ -1,0 +1,25 @@
+schemaVersion: 1.0.0
+serviceId: svc-ln-loan-lifecycle
+boundedContext: core-banking-loan-wallet
+domainFamily: LEND
+ownerSquad: elms-lending
+exposure: internal
+apis:
+  - id: loan-context
+    kind: openapi
+    version: 1.0.0
+    specPath: api/openapi/loan-context.yaml
+    exposure: internal
+    aspCatalogSlug: lend-loan-context
+  - id: wallet-ledger
+    kind: openapi
+    version: 1.0.0
+    specPath: api/openapi/wallet-ledger-v1.yaml
+    exposure: internal
+    aspCatalogSlug: lend-wallet-ledger
+  - id: wallet-ledger-events
+    kind: asyncapi
+    version: 1.0.0
+    specPath: api/asyncapi/wallet-ledger-v1.yaml
+    exposure: internal
+    aspCatalogSlug: lend-wallet-ledger-events

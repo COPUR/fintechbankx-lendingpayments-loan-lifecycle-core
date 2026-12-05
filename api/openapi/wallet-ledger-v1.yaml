@@ -1,0 +1,586 @@
+openapi: 3.1.0
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: Core Banking E-Money Wallet Ledger API
+  version: 1.0.0
+  summary: >-
+    In-family e-money wallet ledger API (LN-01..LN-04) inside the Core Banking Loan / Wallet
+    bounded context (open wallet, card/bank-transfer top-up, split-tender checkout, instant refund).
+  description: >-
+    Implements LN-01..LN-04 strictly inside the Core Banking Loan / Wallet bounded context
+    with zero Open Finance runtime or event dependencies. All mutating commands require
+    Idempotency-Key, FAPI2 Authorization + DPoP proof, X-FAPI-Interaction-ID, W3C traceparent,
+    and optional X-Agent-Mandate-ID for delegated agent journeys (LN-J1).
+  license:
+    name: Apache-2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0
+servers:
+  - url: https://api.corebanking.internal.example
+    description: Core Banking Loan / Wallet internal gateway
+tags:
+  - name: WalletLifecycle
+    description: Wallet account opening (LN-01) and ledger state query
+  - name: WalletFunding
+    description: In-family card and bank-transfer top-up (LN-02) and instant refunds (LN-04)
+  - name: WalletCheckout
+    description: Split-tender checkout payments across wallet, card, and shopping credit (LN-03)
+
+paths:
+  /api/v1/wallets:
+    post:
+      tags:
+        - WalletLifecycle
+      summary: Open an e-money wallet ledger account with KYC verification (LN-01)
+      operationId: openWallet
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/OpenWalletRequest'
+      responses:
+        '201':
+          description: E-money wallet opened
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/wallets/{walletId}:
+    get:
+      tags:
+        - WalletLifecycle
+      summary: Retrieve e-money wallet balance and ledger summary
+      operationId: getWallet
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/WalletIdPath'
+      responses:
+        '200':
+          description: Wallet ledger summary
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletResponse'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+
+  /api/v1/wallets/{walletId}/top-ups:
+    post:
+      tags:
+        - WalletFunding
+      summary: Top up e-money wallet via in-family card or bank-transfer rail (LN-02)
+      operationId: topUpWallet
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+        - $ref: '#/components/parameters/WalletIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TopUpWalletRequest'
+      responses:
+        '200':
+          description: Wallet credited via in-family rail
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTransactionResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/wallets/{walletId}/checkout-payments:
+    post:
+      tags:
+        - WalletCheckout
+      summary: Pay at checkout using wallet balance with split-tender fallback to saved card or shopping credit (LN-03)
+      operationId: payWithSplitTender
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+        - $ref: '#/components/parameters/WalletIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SplitTenderPaymentRequest'
+      responses:
+        '200':
+          description: Checkout payment authorized and wallet debited
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SplitTenderPaymentResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+  /api/v1/wallets/{walletId}/refunds:
+    post:
+      tags:
+        - WalletFunding
+      summary: Credit an instant order refund back to the e-money wallet (LN-04)
+      operationId: refundToWallet
+      security:
+        - bearerAuth: []
+          dpopAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Authorization'
+        - $ref: '#/components/parameters/DPoP'
+        - $ref: '#/components/parameters/InteractionId'
+        - $ref: '#/components/parameters/Traceparent'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/AgentMandateId'
+        - $ref: '#/components/parameters/WalletIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundWalletRequest'
+      responses:
+        '200':
+          description: Instant refund credited to wallet
+          headers:
+            X-FAPI-Interaction-ID:
+              $ref: '#/components/headers/InteractionId'
+            traceparent:
+              $ref: '#/components/headers/Traceparent'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WalletTransactionResponse'
+        '400':
+          $ref: '#/components/responses/ProblemBadRequest'
+        '401':
+          $ref: '#/components/responses/ProblemUnauthorized'
+        '403':
+          $ref: '#/components/responses/ProblemForbidden'
+        '404':
+          $ref: '#/components/responses/ProblemNotFound'
+        '409':
+          $ref: '#/components/responses/ProblemConflict'
+        '422':
+          $ref: '#/components/responses/ProblemUnprocessable'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    dpopAuth:
+      type: http
+      scheme: DPoP
+      bearerFormat: DPoP
+
+  parameters:
+    Authorization:
+      name: Authorization
+      in: header
+      required: true
+      description: Bearer FAPI2 access token
+      schema:
+        type: string
+    DPoP:
+      name: DPoP
+      in: header
+      required: true
+      description: FAPI2 DPoP proof JWT bound to HTTP method and URI
+      schema:
+        type: string
+    InteractionId:
+      name: X-FAPI-Interaction-ID
+      in: header
+      required: true
+      description: FAPI2 correlation interaction UUID
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      name: traceparent
+      in: header
+      required: true
+      description: W3C Trace Context traceparent header
+      schema:
+        type: string
+        pattern: '^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Mandatory idempotency key (16-64 chars) on mutating commands
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 64
+        pattern: '^[a-zA-Z0-9_-]{16,64}$'
+    AgentMandateId:
+      name: X-Agent-Mandate-ID
+      in: header
+      required: false
+      description: Optional delegated agent mandate identifier enforced server-side
+      schema:
+        type: string
+        minLength: 6
+        maxLength: 64
+    WalletIdPath:
+      name: walletId
+      in: path
+      required: true
+      description: Opaque e-money wallet identifier
+      schema:
+        type: string
+        minLength: 4
+        maxLength: 64
+
+  headers:
+    InteractionId:
+      description: Echoed X-FAPI-Interaction-ID
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Traceparent:
+      description: Echoed W3C traceparent header
+      required: true
+      schema:
+        type: string
+
+  responses:
+    ProblemBadRequest:
+      description: Invalid request syntax or missing required headers
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemUnauthorized:
+      description: Missing or invalid bearer/DPoP credentials
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemForbidden:
+      description: Delegated agent mandate revoked or spend cap violated
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemNotFound:
+      description: Wallet account not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemConflict:
+      description: Idempotency key reused with conflicting payload or invalid wallet state
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+    ProblemUnprocessable:
+      description: Domain invariant violation (KYC incomplete, insufficient funding, currency mismatch)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+
+  schemas:
+    CurrencyCode:
+      type: string
+      enum: [TRY, EUR, USD, AED]
+
+    KycLevel:
+      type: string
+      enum: [BASIC, VERIFIED]
+
+    WalletStatus:
+      type: string
+      enum: [ACTIVE, FROZEN, CLOSED]
+
+    TopUpRail:
+      type: string
+      enum: [CARD, BANK_TRANSFER]
+      description: Strictly in-family funding rails (no Open Finance VRP runtime dependency)
+
+    OpenWalletRequest:
+      type: object
+      additionalProperties: false
+      required: [customerRef, kycLevel, currency]
+      properties:
+        customerRef:
+          type: string
+          minLength: 3
+          maxLength: 64
+          description: Pseudonymous customer reference (no raw TCKN/phone PII)
+        kycLevel:
+          $ref: '#/components/schemas/KycLevel'
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+
+    TopUpWalletRequest:
+      type: object
+      additionalProperties: false
+      required: [amountMinorUnits, currency, rail, railReference]
+      properties:
+        amountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        rail:
+          $ref: '#/components/schemas/TopUpRail'
+        railReference:
+          type: string
+          minLength: 4
+          maxLength: 64
+          description: Opaque in-family card token or bank transfer settlement reference
+
+    SplitTenderPaymentRequest:
+      type: object
+      additionalProperties: false
+      required: [orderId, orderTotalMinorUnits, currency, maxCardFallbackMinorUnits, maxShoppingCreditMinorUnits]
+      properties:
+        orderId:
+          type: string
+          minLength: 4
+          maxLength: 64
+        orderTotalMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        maxCardFallbackMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
+        maxShoppingCreditMinorUnits:
+          type: integer
+          format: int64
+          minimum: 0
+
+    RefundWalletRequest:
+      type: object
+      additionalProperties: false
+      required: [originalOrderId, refundAmountMinorUnits, currency, reason]
+      properties:
+        originalOrderId:
+          type: string
+          minLength: 4
+          maxLength: 64
+        refundAmountMinorUnits:
+          type: integer
+          format: int64
+          minimum: 1
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        reason:
+          type: string
+          minLength: 3
+          maxLength: 200
+
+    WalletResponse:
+      type: object
+      additionalProperties: false
+      required: [walletId, customerRef, kycLevel, status, balanceMinorUnits, currency, entryCount, updatedAtUtc]
+      properties:
+        walletId:
+          type: string
+        customerRef:
+          type: string
+        kycLevel:
+          $ref: '#/components/schemas/KycLevel'
+        status:
+          $ref: '#/components/schemas/WalletStatus'
+        balanceMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        entryCount:
+          type: integer
+        updatedAtUtc:
+          type: string
+          format: date-time
+
+    WalletTransactionResponse:
+      type: object
+      additionalProperties: false
+      required: [walletId, transactionId, entryType, amountMinorUnits, balanceAfterMinorUnits, currency, outboxEventId, occurredAtUtc]
+      properties:
+        walletId:
+          type: string
+        transactionId:
+          type: string
+        entryType:
+          type: string
+          enum: [CREDIT_TOP_UP, CREDIT_REFUND]
+        amountMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        outboxEventId:
+          type: string
+        occurredAtUtc:
+          type: string
+          format: date-time
+
+    SplitTenderPaymentResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - walletId
+        - orderId
+        - orderTotalMinorUnits
+        - walletDebitedMinorUnits
+        - cardFallbackMinorUnits
+        - shoppingCreditMinorUnits
+        - balanceAfterMinorUnits
+        - currency
+        - outboxEventId
+        - occurredAtUtc
+      properties:
+        walletId:
+          type: string
+        orderId:
+          type: string
+        orderTotalMinorUnits:
+          type: integer
+          format: int64
+        walletDebitedMinorUnits:
+          type: integer
+          format: int64
+        cardFallbackMinorUnits:
+          type: integer
+          format: int64
+        shoppingCreditMinorUnits:
+          type: integer
+          format: int64
+        balanceAfterMinorUnits:
+          type: integer
+          format: int64
+        currency:
+          $ref: '#/components/schemas/CurrencyCode'
+        outboxEventId:
+          type: string
+        occurredAtUtc:
+          type: string
+          format: date-time
+
+    ProblemDetails:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, detail, code]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+        title:
+          type: string
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+        code:
+          type: string
+        interactionId:
+          type: string
+        traceparent:
+          type: string
