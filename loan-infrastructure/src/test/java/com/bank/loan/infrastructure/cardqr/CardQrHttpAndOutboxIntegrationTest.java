@@ -127,7 +127,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/wallets", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-open-0001")
+                        .header("Idempotency-Key", "idem-test-00000001")
                         .content("{\"customerRef\":\"CUST-CQR-1\",\"kycLevel\":\"VERIFIED\",\"currency\":\"TRY\"}"))
                 .andExpect(status().isCreated())
                 .andReturn();
@@ -140,7 +140,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 "POST", "http://localhost/api/v1/wallets/" + walletId + "/top-ups", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-topup-001")
+                        .header("Idempotency-Key", "idem-test-00000002")
                         .content("{\"amountMinorUnits\":60000,\"currency\":\"TRY\","
                                 + "\"rail\":\"CARD\",\"railReference\":\"card-cqr-1\"}"))
                 .andExpect(status().isOk());
@@ -151,7 +151,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-earn-0001")
+                        .header("Idempotency-Key", "idem-test-00000003")
                         .header("X-Agent-Mandate-ID", "MND-CQR-1")
                         .content("{\"walletId\":\"" + walletId + "\",\"campaignId\":\"CAMP-EV\","
                                 + "\"purchaseOrderId\":\"ORD-CQR-1\",\"purchaseAmountMinorUnits\":100000,"
@@ -167,7 +167,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/virtual-cards", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-card-0001")
+                        .header("Idempotency-Key", "idem-test-00000004")
                         .content("{\"walletId\":\"" + walletId + "\",\"cardholderAlias\":\"CQR Alias\","
                                 + "\"perTxLimitMinorUnits\":40000,\"dailyLimitMinorUnits\":80000}"))
                 .andExpect(status().isCreated())
@@ -182,7 +182,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-auth-0001")
+                        .header("Idempotency-Key", "idem-test-00000005")
                         .content("{\"cardId\":\"" + cardId + "\",\"merchantId\":\"MER-BKM-1\","
                                 + "\"terminalId\":\"POS-1\",\"mcc\":\"5411\",\"rail\":\"TR_QR\","
                                 + "\"qrPayload\":\"" + validTrQr + "\","
@@ -198,7 +198,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 "POST", "http://localhost/api/v1/pos-payments/" + txId + "/capture", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-cap-00001")
+                        .header("Idempotency-Key", "idem-test-00000006")
                         .content("{\"captureAmountMinorUnits\":15000,\"settlementRef\":\"STL-CQR-1\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CAPTURED"));
@@ -209,7 +209,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/clawback", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-claw-0001")
+                        .header("Idempotency-Key", "idem-test-00000007")
                         .content("{\"walletId\":\"" + walletId + "\",\"campaignId\":\"CAMP-EV\","
                                 + "\"purchaseOrderId\":\"ORD-CQR-1\",\"clawbackAmountMinorUnits\":1000,"
                                 + "\"currency\":\"TRY\",\"reason\":\"Partial return\"}"))
@@ -225,7 +225,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-auth-502")
+                        .header("Idempotency-Key", "idem-test-00000008")
                         .content("{\"cardId\":\"" + cardId + "\",\"merchantId\":\"MER-BKM-2\","
                                 + "\"terminalId\":\"POS-2\",\"mcc\":\"5411\",\"rail\":\"EMV_CARD\","
                                 + "\"amountMinorUnits\":5000,\"currency\":\"TRY\"}"))
@@ -241,7 +241,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/pos-payments/authorize", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-auth-0002")
+                        .header("Idempotency-Key", "idem-test-00000009")
                         .content("{\"cardId\":\"" + cardId + "\",\"merchantId\":\"MER-BKM-2\","
                                 + "\"terminalId\":\"POS-2\",\"mcc\":\"5411\",\"rail\":\"EMV_CARD\","
                                 + "\"amountMinorUnits\":5000,\"currency\":\"TRY\"}"))
@@ -257,7 +257,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 "POST", "http://localhost/api/v1/pos-payments/" + txFailId + "/capture", bankerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-cap-fail2")
+                        .header("Idempotency-Key", "idem-test-00000010")
                         .content("{\"captureAmountMinorUnits\":5000,\"settlementRef\":\"STL-CQR-FAIL\"}"))
                 .andExpect(status().isBadGateway())
                 .andExpect(jsonPath("$.code").value("POS_SETTLEMENT_COMPENSATED"));
@@ -269,7 +269,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                                 "POST", "http://localhost/api/v1/virtual-cards/" + cardId + "/freeze", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-cqr-frz-00001")
+                        .header("Idempotency-Key", "idem-test-00000011")
                         .content("{\"reason\":\"Lost device lock\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("FROZEN"));
@@ -325,7 +325,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-unauth-cqr-01")
+                        .header("Idempotency-Key", "idem-test-00000012")
                         .content("{}"))
                 .andExpect(status().isUnauthorized());
 
@@ -340,7 +340,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn", algNone))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-algnone-cqr-1")
+                        .header("Idempotency-Key", "idem-test-00000013")
                         .content("{}"))
                 .andExpect(status().isUnauthorized());
 
@@ -351,7 +351,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/cashback/earn", viewerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-rbac-cqr-0001")
+                        .header("Idempotency-Key", "idem-test-00000014")
                         .content("{\"walletId\":\"WAL-1\",\"campaignId\":\"C1\","
                                 + "\"purchaseOrderId\":\"O1\",\"purchaseAmountMinorUnits\":1000,"
                                 + "\"currency\":\"TRY\",\"category\":\"GENERAL\"}"))
@@ -364,7 +364,7 @@ class CardQrHttpAndOutboxIntegrationTest {
                         .header("DPoP", signedDpopProof("POST", "http://localhost/api/v1/virtual-cards", customerAuth))
                         .header("X-FAPI-Interaction-ID", INTERACTION_ID)
                         .header("traceparent", TRACEPARENT)
-                        .header("Idempotency-Key", "idem-extra-cqr-001")
+                        .header("Idempotency-Key", "idem-test-00000015")
                         .content("{\"walletId\":\"WAL-1\",\"cardholderAlias\":\"Alias\","
                                 + "\"perTxLimitMinorUnits\":1000,\"dailyLimitMinorUnits\":5000,"
                                 + "\"rawPan\":\"forbidden\"}"))
